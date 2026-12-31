@@ -108,7 +108,7 @@ resolve_default_branch() {
     # verified live with a shimmed sed that always exits 1 -- aborted the
     # WHOLE script at load time, long before isolated_begin() ever ran, not
     # just this one lookup (CI: "sed fails" scenario in
-    # setup/test-strategist-isolated-scenarios.sh, 1 regression caught
+    # scripts/tests/test-strategist-isolated-scenarios.sh, 1 regression caught
     # post-merge). The fallback two lines below already covers empty output;
     # this only stops that failure from propagating further.
     git -C "$WORKSPACE" symbolic-ref refs/remotes/origin/HEAD 2>/dev/null | sed 's#^refs/remotes/origin/##' || true
@@ -280,6 +280,22 @@ notify() {
         || true
 }
 
+# iwe-notify lookup without PATH (WP-568 Ф12 С4): the template's copy first
+# (this script runs from .iwe-runtime, so not next to it), then the override and
+# the other known places.
+find_iwe_notify() {
+    local candidate
+    for candidate in "${IWE_TEMPLATE:+$IWE_TEMPLATE/scripts/iwe-notify}" \
+        "${IWE_WORKSPACE:-$HOME/IWE}/FMT-exocortex-template/scripts/iwe-notify" "${IWE_NOTIFY_BIN:-}" \
+        "${IWE_SCRIPTS:+$IWE_SCRIPTS/iwe-notify}" "${IWE_WORKSPACE:-$HOME/IWE}/scripts/iwe-notify"; do
+        if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+            printf '%s' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
 notify_telegram() {
     local scenario="$1"
     # WP-273 R5: notify.sh is read-only from FMT, not substituted (no placeholders).
@@ -389,6 +405,69 @@ verify_delivery_postcondition() {  # <scenario> <origin/$GIT_DEFAULT_BRANCH sha 
 # semaphore covering a path authorises it, so the model needs no session of its own and cannot
 # invent one (28.09: `--wp week-review-w39`). A housekeeping semaphore has no wp and is skipped by
 # the commit barrier: it grants rights, it never blocks anyone.
+# issue #1674: session-prep moves last week's files into archive/. A move done with plain `mv` and
+# committed by its new paths only leaves the deletions of the old paths uncommitted: HEAD then holds
+# both copies, and the run was still logged SUCCESS. A scenario listed here must not leave a NEW
+# uncommitted change in the governance checkout. Only paths that became dirty during the run count:
+# the checkout is shared, and a change somebody else left before the run is not this run's leftover.
+LEFTOVER_CHANGES_RC=78
+
+requires_clean_finish() {  # <scenario>; 0 = the scenario must leave no new uncommitted change
+    case "$1" in
+        session-prep) return 0 ;;
+    esac
+    return 1
+}
+
+# -> "XY path" per changed path in $WORKSPACE (raw path, no quoting), sorted; non-zero if git failed.
+# Read from the NUL-separated form: the line form quotes paths with spaces and folds a rename into
+# "old -> new". A staged rename yields both of its paths, because the runner unstages everything after
+# the model and the same rename then reads as a deletion plus an untracked file.
+dirty_paths() {
+    local raw_file rec xy orig lines=""
+    raw_file=$(mktemp "${TMPDIR:-/tmp}/iwe-strategist-dirty.XXXXXX") || return 1
+    if ! git -C "$WORKSPACE" status --porcelain -z --untracked-files=normal > "$raw_file" 2>>"$LOG_FILE"; then
+        rm -f "$raw_file"
+        return 1
+    fi
+    while IFS= read -r -d '' rec; do
+        xy="${rec:0:2}"
+        lines="$lines$xy ${rec:3}"$'\n'
+        case "$xy" in
+            R*|C*) IFS= read -r -d '' orig && lines="$lines$xy $orig"$'\n' ;;
+        esac
+    done < "$raw_file"
+    rm -f "$raw_file"
+    printf '%s' "$lines" | LC_ALL=C sort
+}
+
+# <scenario> <dirty_paths before the run> <"ok" if that snapshot was taken>; 0 = clean finish or not required.
+# Compares by path, not by the status letters: the runner unstages everything after the model, so a
+# path staged before the run reads as unstaged afterwards without being a new change.
+verify_no_leftover_changes() {
+    local scenario="$1" before="$2" before_ok="$3" after line path new=""
+    requires_clean_finish "$scenario" || return 0
+    if [ "$before_ok" != ok ]; then
+        log "LEFTOVER scenario: $scenario -- состояние рабочей копии перед запуском прочитать не удалось, проверить, всё ли сохранено, нельзя"
+        return 1
+    fi
+    if ! after=$(dirty_paths); then
+        log "LEFTOVER scenario: $scenario -- git status после запуска не удался, проверить, всё ли сохранено, нельзя"
+        return 1
+    fi
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        path="${line:3}"
+        printf '%s\n' "$before" | cut -c4- | grep -qxF -- "$path" || new="$new$line"$'\n'
+    done <<< "$after"
+    [ -n "$new" ] || return 0
+    log "LEFTOVER scenario: $scenario -- после запуска в рабочей копии остались несохранённые изменения, которых до запуска не было; перенос в archive/ записан не целиком (удаление старого пути не попало в коммит?). Сохраните их отдельным коммитом (git add <путь>; git commit):"
+    while IFS= read -r line; do
+        [ -n "$line" ] && log "LEFTOVER   $line"
+    done <<< "$new"
+    return 1
+}
+
 SESSION_OPEN_FAILED_RC=71
 RUNNER_SESSION_OPEN=0
 RUNNER_SESSION_CLEANUP_REGISTERED=0
@@ -522,8 +601,10 @@ isolation_enabled() {  # <scenario>; 0 = listed in STRATEGIST_ISOLATED_SCENARIOS
     return 1
 }
 
-# An allowlist is exact repo-relative paths, so a scenario gets one only where its prompt fixes every
-# path it writes (checked against roles/strategist/prompts/, WP-530 Phase 72 steps V-D). Scenarios left
+# An allowlist is repo-relative shell patterns (a literal path matches only itself; `*` also
+# crosses `/`), so a scenario gets one only where its prompt bounds every path it writes (checked
+# against roles/strategist/prompts/, WP-530 Ф72 steps V-D; session-prep added by WP-484, 14.12.2026,
+# from its prompt and its commits since October). Scenarios left
 # out, and why -- each is refused with rc=72 when listed, never run un-isolated:
 #   day-plan     the morning path is only scripts/day-open-pipeline.sh (its own commit/push and state
 #                files, not run_claude); the run_claude prompt (manual `strategist.sh day-plan` only)
@@ -532,8 +613,6 @@ isolation_enabled() {  # <scenario>; 0 = listed in STRATEGIST_ISOLATED_SCENARIOS
 #   evening      the prompt says only "update the day plan" (which file is not stated).
 #   day-close    deprecated prompt: WeekPlan W*.md (dynamic name), MEMORY.md and exocortex/ backup
 #                copies of a directory glob (outside the repo or a dynamic file list).
-#   session-prep archives files under dynamic names (WeekPlan/WeekReport/DayPlan W{N}/dates, WP-*.md,
-#                extraction reports, captures), edits docs/Strategy.md and MEMORY.md.
 #   week-review  WeekReport/WeekPlan names carry W{N} and the date; it also writes the Knowledge Index
 #                repo and MEMORY.md (outside the copy); and its delivery proof (codes 70/71, the
 #                guard session opened on the checkout) runs inside run_claude, before an isolated
@@ -541,6 +620,11 @@ isolation_enabled() {  # <scenario>; 0 = listed in STRATEGIST_ISOLATED_SCENARIOS
 isolated_allowlist() {  # <scenario> -> repo-relative paths the scenario may change, one per line; empty = none
     case "$1" in
         note-review) printf '%s\n' 'inbox/fleeting-notes.md' 'archive/notes/Notes-Archive.md' ;;
+        session-prep) printf '%s\n' \
+            'current/WeekPlan W*.md' 'current/WeekReport W*.md' 'current/DayPlan *.md' 'current/SchedulerReport *.md' \
+            'archive/week-plans/*' 'archive/week-reports/*' 'archive/day-plans/*' 'archive/scheduler-reports/*' \
+            'archive/wp-contexts/*' 'archive/extraction-reports/*' 'archive/captures/*' 'archive/notes/*' \
+            'inbox/*' 'docs/Strategy.md' ;;
     esac
 }
 
@@ -647,12 +731,14 @@ isolated_verify() {
     # Known limit: git-ignored files are invisible to `git status`, so a change to one is neither
     # checked nor published, and it is deleted together with the copy.
     # After the reset the index equals the base, so status has no rename records; an unexpected
-    # record would fail the exact-path comparison below and block (fail closed).
+    # record would fail the allowlist comparison below and block (fail closed).
     while IFS= read -r -d '' entry; do
         path="${entry:3}"
         ok=0
         while IFS= read -r p; do
-            if [ "$p" = "$path" ]; then ok=1; break; fi
+            # $p unquoted on purpose: an allowlist entry is a pattern (a literal path matches only itself)
+            # shellcheck disable=SC2254
+            case "$path" in $p) ok=1; break ;; esac
         done <<< "$allow"
         if [ "$ok" -eq 0 ]; then
             log "ISOLATION: сценарий $ISO_SCENARIO тронул путь вне списка разрешённых: $path"
@@ -719,6 +805,41 @@ isolated_finish() {  # <publish reason> <commit message>
     WORKSPACE="$ISO_CANON_REPO"
     ISOLATED_PROMPT_WORKSPACE=""
     ISOLATED_RUN=0
+    return "$rc"
+}
+
+# WP-484 (14.12.2026): session-prep through the isolated mode when it is listed in
+# STRATEGIST_ISOLATED_SCENARIOS, otherwise the legacy run in the shared checkout. Isolated: a copy of
+# origin/main, the model, the allowlist check, one publication; nothing changed is a failure (no
+# draft for the strategy session), and SUCCESS is written only after the publication.
+run_session_prep() {
+    local rc=0
+    if ! isolation_enabled "session-prep"; then
+        run_claude "session-prep" "" || rc=$?
+        return "$rc"
+    fi
+    if ! isolated_begin "session-prep"; then
+        log "FAILED scenario: session-prep (rc=$ISOLATION_BLOCKED_RC) -- изолированная копия не создана, канон не тронут"
+        return "$ISOLATION_BLOCKED_RC"
+    fi
+    run_claude "session-prep" "" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        log "ISOLATION: сбой запуска модели (rc=$rc), публикации нет, копия сохранена: $ISO_WORKTREE"
+        WORKSPACE="$ISO_CANON_REPO"
+        ISOLATED_PROMPT_WORKSPACE=""
+        ISOLATED_RUN=0
+        return "$rc"
+    fi
+    isolated_finish "strategist: session-prep" "session-prep: draft for the strategy session (isolated run)" || rc=$?
+    if [ "$rc" -eq 0 ] && [ "$ISOLATED_RESULT" != published ]; then
+        log "ISOLATION: session-prep ничего не изменил в копии — черновика стратегической сессии нет"
+        rc=$ISOLATION_BLOCKED_RC
+    fi
+    if [ "$rc" -eq 0 ]; then
+        log "SUCCESS scenario: session-prep"
+    else
+        log "FAILED scenario: session-prep (rc=$rc)"
+    fi
     return "$rc"
 }
 
@@ -910,6 +1031,11 @@ ${prompt}"
     # WP-561 Phase 25: origin/main before the model starts, the reference point for the delivery postcondition.
     local delivery_pre_origin
     delivery_pre_origin=$(delivery_baseline "$command_file") || { log "ERROR: не удалось прочитать базу доставки"; return 1; }
+    # issue #1674: what was already uncommitted before the model starts is not this run's leftover.
+    local dirty_before="" dirty_before_ok=""
+    if requires_clean_finish "$command_file"; then
+        dirty_before=$(dirty_paths) && dirty_before_ok=ok
+    fi
 
     if ! open_runner_session "$command_file"; then
         log "FAILED scenario: $command_file (rc=$SESSION_OPEN_FAILED_RC) -- сессия охраны не открыта (причина в строках выше), модель не запускалась"
@@ -998,7 +1124,14 @@ ${prompt}"
     if [ $rc -eq 0 ] && ! verify_delivery_postcondition "$command_file" "$delivery_pre_origin"; then
         rc=$DELIVERY_POSTCONDITION_RC
     fi
-    if [ $rc -eq 0 ]; then
+    # WP-484: an isolated run is checked and published by isolated_finish, which takes every change
+    # in the copy (leftovers included); its caller writes SUCCESS only after a publication.
+    if [ $rc -eq 0 ] && [ "$ISOLATED_RUN" != 1 ] && ! verify_no_leftover_changes "$command_file" "$dirty_before" "$dirty_before_ok"; then
+        rc=$LEFTOVER_CHANGES_RC
+    fi
+    if [ $rc -eq 0 ] && [ "$ISOLATED_RUN" = 1 ]; then
+        log "Isolated run: модель завершилась без ошибки, итог сценария $command_file запишется после публикации"
+    elif [ $rc -eq 0 ]; then
         log "SUCCESS scenario: $command_file"
     else
         log "FAILED scenario: $command_file (rc=$rc)"
@@ -1377,10 +1510,15 @@ day_open_observe() {
         log "Day Open: сверка плана с origin не удалась (сеть?) — сигнал «нет плана» не шлю, отложил (код $DAY_OPEN_DEFERRED_RC)"
         exit "$DAY_OPEN_DEFERRED_RC"
     fi
-    if git -C "$WORKSPACE" cat-file -e "refs/remotes/origin/$GIT_DEFAULT_BRANCH:$plan_path" 2>/dev/null; then
-        log "SKIP: DayPlan $DATE уже опубликован на origin (владелец — серверный day-open); этот хост наблюдатель, пайплайн не запускаю"
-        exit 0
-    fi
+    # Day Close moves the plan to archive/day-plans/; an evening run that only
+    # looked in current/ reported a published plan as missing (18.11, WP-484 F313).
+    local archived_path="archive/day-plans/DayPlan $DATE.md" found_path
+    for found_path in "$plan_path" "$archived_path"; do
+        if git -C "$WORKSPACE" cat-file -e "refs/remotes/origin/$GIT_DEFAULT_BRANCH:$found_path" 2>/dev/null; then
+            log "SKIP: DayPlan $DATE уже опубликован на origin ($found_path; владелец — серверный day-open); этот хост наблюдатель, пайплайн не запускаю"
+            exit 0
+        fi
+    done
     local now today
     now=$(date +%H:%M)
     today=$(date +%Y-%m-%d)
@@ -1735,7 +1873,7 @@ case "$1" in
             # No observer here (WP-568, 02.11): on the strategy day the server skips Day Open
             # on purpose, so a missing plan is expected and the old check alarmed every Monday.
             log "Strategy day ($STRATEGY_DAY_NAME): running session prep"
-            run_claude "session-prep" ""
+            run_session_prep
             notify_telegram "session-prep"
         else
             # WP-568 (25.10.2026): the observer host (day_open.observer in day-rhythm-config.yaml)
@@ -1881,7 +2019,7 @@ case "$1" in
         ;;
     "session-prep")
         log "Manual: running session prep"
-        run_claude "session-prep" ""
+        run_session_prep
         notify_telegram "session-prep"
         ;;
     "day-plan")
@@ -2048,14 +2186,17 @@ case "$1" in
             if [ -f "$ENV_FILE" ]; then
                 set -a; source "$ENV_FILE"; set +a
                 ALERT_TEXT="⚠️ <b>Note-Review canary</b>: разбор не пометил новые заметки ✅предложено ($BOLD_NEW_BEFORE → $BOLD_NEW_AFTER новых жирных). Заметки остаются в inbox до решения пилота."
-                ALERT_JSON=$(printf '%s' "$ALERT_TEXT" | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read()))')
-                curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-                    -H "Content-Type: application/json" \
-                    -d "{\"chat_id\":\"${TELEGRAM_CHAT_ID}\",\"text\":${ALERT_JSON},\"parse_mode\":\"HTML\"}" >> "$LOG_FILE" 2>&1 || true
+                # WP-568 Ф12 С4: through iwe-notify, the one place that calls the Bot API.
+                if NOTIFY_BIN=$(find_iwe_notify); then
+                    "$NOTIFY_BIN" --source strategist --html -- "$ALERT_TEXT" >> "$LOG_FILE" 2>&1 || true
+                else
+                    log "WARN: Note-Review alert не отправлен: нет программы отправки iwe-notify (update.sh)"
+                fi
             fi
         fi
 
         [ "$iso_finish_rc" -eq 0 ] || { log "FAILED scenario: note-review (rc=$iso_finish_rc) -- изолированный результат не опубликован"; exit "$iso_finish_rc"; }
+        case "$ISOLATED_RESULT" in published|no_changes) log "SUCCESS scenario: note-review" ;; esac
         notify_telegram "note-review"
         ;;
     "day-close")

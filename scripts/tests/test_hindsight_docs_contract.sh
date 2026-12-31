@@ -167,7 +167,8 @@ fi
 # onboarding surface must reject the unsafe workspace-root vault explicitly.
 README="$ROOT/README.md"
 CLAUDE="$ROOT/CLAUDE.md"
-LEARNING_PATH="$ROOT/docs/LEARNING-PATH.md"
+# The Obsidian answer lives in the quick-reference chapter of the learning path (WP-5 F81.4).
+LEARNING_PATH="$ROOT/docs/learning-path/11-quick-reference.md"
 SETUP_GUIDE="$ROOT/docs/SETUP-GUIDE.md"
 
 require_text "$README" 'отдельный governance-репозиторий (`DS-strategy`)'
@@ -183,7 +184,8 @@ require_text "$LEARNING_PATH" '`FPF/FPF-Spec.md`'
 require_text "$SETUP_GUIDE" 'Корень IWE (`~/IWE`) как Obsidian vault'
 require_text "$SETUP_GUIDE" 'governance-репозиторий `DS-strategy`'
 require_text "$SETUP_GUIDE" '`FPF/FPF-Spec.md`'
-require_text "$SETUP_GUIDE" '**публичный** GitHub-репозиторий `DS-personal-guide`'
+require_text "$SETUP_GUIDE" '**закрытый** GitHub-репозиторий `DS-personal-guide`'
+reject_text "$SETUP_GUIDE" 'private: false'
 require_text "$SETUP_GUIDE" 'не задаёт'
 require_text "$SETUP_GUIDE" 'уточняющих вопросов'
 require_text "$SETUP_GUIDE" '`create_repository` и `github_status`'

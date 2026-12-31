@@ -19,8 +19,8 @@ ORIGIN_REPO=$(printf '%s' "$ORIGIN_URL" | sed -E \
     -e 's#\.git$##')
 SOURCE_REPO="${IWE_UPDATE_REPO:-$ORIGIN_REPO}"
 SOURCE_BRANCH="${IWE_UPDATE_BRANCH:-main}"
-ACCEPTED_UPSTREAM_TAG="v0.41.11"
-ACCEPTED_UPSTREAM_SHA="46a864ee30075de5ce4ad4722285683e674abe09"
+ACCEPTED_UPSTREAM_TAG="v0.44.0"
+ACCEPTED_UPSTREAM_SHA="36f61169ec4d974d9fc9bb6a43dda7af7b05e5b1"
 
 if ! printf '%s' "$SOURCE_REPO" | grep -qE '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' ||
    ! printf '%s' "$ACCEPTED_UPSTREAM_TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
@@ -99,6 +99,9 @@ EXCLUDED_SCRIPTS=(
     "scripts/export-glossary-snapshot.py"       # CI-only: snapshot of graph terms for translation (WP-5 Phase 67)
     "scripts/fetch-glossary-concepts.py"        # CI-only: traversal of concept_list for the terms snapshot (WP-5 Phase 67)
     "scripts/delivery_checks.py"                # CI-only: translate-sync.yml
+    "scripts/glossary_source.py"                # CI-only: translate-sync.yml (glossary loader, WP-617 Phase 3)
+    "scripts/glossary_supplier.py"              # CI-only: glossary-supplier.yml (daily terms snapshot refresh, WP-617 Phase 4)
+    "scripts/check-card-terms.py"               # author-only: English method card vs approved pack terms (WP-620 Phase 4, D2)
     "scripts/assemble_distribution.py"          # CI-only: translate-sync.yml (assembling the composition of the English version, WP-610 Phase 10)
     "scripts/release-notice-build.py"           # CI-only: notify-update.yml (release announcement, WP-529)
     "scripts/audit-ad-hoc-roles.py"             # no references from any delivered artifact
@@ -106,16 +109,23 @@ EXCLUDED_SCRIPTS=(
     "scripts/generate-helper-catalog.py"        # no references from delivered artifacts
     "scripts/iwe-trace.py"                      # no references from delivered artifacts
     "scripts/session-dispatcher-tsekh.py"       # no references from delivered artifacts
-    "scripts/iwe-catalog-list.py"               # referenced only by docs/maintaining-skills.md (itself dev-only)
+    "scripts/iwe-catalog-list.py"               # referenced only by docs/developer/maintaining-skills.md (itself dev-only)
+    "scripts/copy-to-aisystant.py"              # CI-only: aisystant-sync.yml; its targets file lives in .github/ (WP-5 F81.6)
     "scripts/guide-kit-sync.sh"                 # author-only: brings the iwesys/guide-kit release into the template tree (WP-483 Phase 4)
     "scripts/upstream-intake-preview.py"        # author-only: read-only intake of upstream releases into den317
 )
 
 EXCLUDED_EXACT=(
-    "promotion-status.yaml"
+    # The shipped pre-commit calls this gate only for the author origin.
+    # Its sender fixtures depend on scripts/tests, which forks do not receive.
+    ".githooks/urgent-action-check" # WP-625: author-only sender check
+    ".githooks/test-urgent-action-check.py"
+    "translation-manifest.yaml"                 # CI-only: translation pipeline config; its readers (translate.py, glossary_*.py, delivery_checks.py) are not delivered (WP-5 F81.6)
+    ".gitleaks.toml"                            # CI-only: gitleaks config for nightly-template-audit.yml; stays in root, gitleaks finds it there (WP-5 F81.6)
     "translation/glossary-snapshot-allowlist.yaml"  # CI-only: terms snapshot allowlist (WP-5 Phase 67)
     "translation/glossary-snapshot.csv"         # CI-only: graph terms snapshot (WP-5 Phase 67)
     "translation/glossary-snapshot.meta.json"   # CI-only: terms snapshot passport (WP-5 Phase 67)
+    "translation/glossary-local.csv"            # CI-only: terms not yet in the graph, queue for WP-617 Phase 5
     "scripts/guide-kit-sync-state.yaml"         # provenance of the vendored guide-kit/ copy — needed by the CI drift check, not by users
     "${EXCLUDED_SCRIPTS[@]}"
 )
@@ -161,14 +171,34 @@ GITHUB_EXPLICIT_INCLUDE=(
     ".github/workflows/validate-template.yml"
 )
 GITHUB_CI_ONLY_EXCLUDE=(
+    ".github/workflows/urgent-sender-action.yml" # WP-625: author-only sender check
     ".github/workflows/nightly-template-audit.yml"
+    # WP-529 Ф248: author-source gate is CI of this repository only; the list of paths is
+    # rewritten by the author-side template-sync.sh and means nothing in a user installation
+    # (delivery route: github-ci-only-exclude).
+    ".github/workflows/author-source-gate.yml"
+    ".github/scripts/author-source-gate.sh"
+    ".github/scripts/test-author-source-gate.sh"
+    ".github/author-sourced-paths.txt"
+    ".github/aisystant-sync-targets.yaml"       # CI-only: targets of aisystant-sync.yml (WP-5 F81.6, moved from the root)
+    ".github/promotion-status.yaml"             # author-only: promotion log written by scripts/promote-common.sh (WP-5 F81.6, moved from the root)
+    # 0.43.1: the release page text builder and its test serve .github/workflows/release.yml,
+    # which installs never run (not delivered).
+    ".github/scripts/release-body.sh"
+    ".github/scripts/test-release-body.sh"
 )
 SETUP_EXPLICIT_INCLUDE=(
     "setup/build-runtime.sh"
     "setup/install-iwe-paths.sh"
+    "setup/install-dsh-skills.sh"                # update.sh re-syncs the DSH skill links (.dsh/skills) on every upgrade — without delivery the call has no target
+    "setup/install-codex-memory.sh"             # run by the person (docs/AGENT-VENDOR-SETUP.md); Codex writes into the shared memory only after it
+    "setup/install-kimi-guards.py"              # run by the person (docs/KIMI-SETUP.md); the guards reach Kimi only through it
     "setup/validate-template.sh"
     "setup/lib/apply-op.sh"                     # WP-529 Phase 245: Step 5 of update.sh writes through this executor; without delivery the update will stop
+    "setup/lib/codex-hooks-report.sh"           # WP-5 F81.6 D: update.sh loads it after Step 2 (downloaded copy, else installed); without either the update stops
     "setup/optional/setup-cloud-scheduler.sh"   # install-time, but requires one-time delivery — issue #325
+    "setup/optional/setup-calendar.sh"
+    "setup/optional/setup-calendar.py"
     "setup/optional/setup-local-gateway.sh"     # referenced by delivered docs/AGENT-VENDOR-SETUP.md (WP-499 Phase 16), same class as #325
 )
 # issue #502/#508.2: seed/ is user-owned by default, but these files are
@@ -187,6 +217,19 @@ PLATFORM_HOOKS_EXPLICIT_INCLUDE=(
     # issue #941: strategist.sh publishes through $governance/scripts/ds-publish.sh,
     # which the template never shipped; update.sh delivers it only when absent.
     "seed/strategy/scripts/ds-publish.sh"
+    # #1803/#1806 (WP-529 F289): scripts/wp-inbox.sh marks a request letter only after
+    # $governance/scripts/wp-inbox-decision.py confirms it (fail closed without the helper),
+    # so existing installations need the helper, not only new ones.
+    "seed/strategy/scripts/wp-inbox-decision.py"
+    # #1822: scripts/check-wp-card-schema.py falls back to this template copy when the
+    # governance repository has no docs/INBOX-CONVENTION.md. Delivered to the template folder
+    # only; the user's own docs/ copy is never written.
+    "seed/strategy/docs/INBOX-CONVENTION.md"
+    # #1855: strategy-session step 02 creates docs/Routing-Map.md from this sample when the
+    # governance repository predates the routing map (27.11). templates/ is never delivered,
+    # so the sample has to be the seed copy setup.sh uses. Template folder only; the user's
+    # own docs/Routing-Map.md is never written.
+    "seed/strategy/docs/Routing-Map.md"
     # #533: existing installations need the subject-scoped Day Open reader.
     "seed/strategy/scripts/day-open-llm-fill.py"
     "seed/strategy/scripts/update-derived-snapshot.py"
@@ -211,10 +254,20 @@ PLATFORM_HOOKS_EXPLICIT_INCLUDE=(
     "seed/strategy/scripts/day-open-priorities-patch.py"
     "seed/strategy/scripts/day-open-sync-banner-patch.py"  # stale-input banner step 4.58 (#1245)
     "seed/strategy/scripts/day-open-version-check-patch.py"
+    "seed/strategy/scripts/day-open-week-sync-patch.py"  # day plan from the week plan, step 4.45 (#1641)
     "seed/strategy/scripts/ledger-append.sh"
     "seed/strategy/scripts/llm-proxy-launcher.sh"
     "seed/strategy/scripts/lib/common.sh"
     "seed/strategy/scripts/lib/day-open-hooks.sh"
+    # Both installed DayPlan readers import this parser from their seed copy.
+    "seed/strategy/scripts/lib/dayplan_sections.py"
+    "seed/strategy/scripts/lib/compact_dashboard.py"
+    "seed/strategy/scripts/lib/day_open_attention.py"
+    "seed/strategy/scripts/lib/plan_hours.py"
+    "seed/strategy/scripts/lib/plan_table.py"
+    "seed/strategy/scripts/lib/week_pool.py"
+    # #1831: week-label rule sourced by day-open-scaffold.sh and day-open-pipeline.sh.
+    "seed/strategy/scripts/lib/week-label.sh"
     "seed/strategy/scripts/lib/find-python3.sh"
     "seed/strategy/scripts/lib/ledger-path.sh"
     "seed/strategy/scripts/lib/ledger-publish-kick.sh"
@@ -377,8 +430,8 @@ while IFS= read -r rel; do
     # (validate-template.sh referenced by .githooks/pre-commit and update.sh
     # after delivery; setup-cloud-scheduler.sh — see SETUP_EXPLICIT_INCLUDE above).
     # Register in EXCLUDED_PATHS same as .github/ above (#423) — Evgenii's
-    # Red Team review 2026-08-19 found setup/test-delivery-route-label.sh
-    # (and every other setup/test-*.sh) as a silent manifest-coverage gap:
+    # Red Team review 2026-08-19 found scripts/tests/test-delivery-route-label.sh
+    # (then in setup/, like every other test before WP-5 F81.5) as a silent manifest-coverage gap:
     # this branch's bare `continue` never recorded WHY the file was skipped,
     # so check-manifest-coverage.py had no way to distinguish it from a
     # forgotten delivery.

@@ -2,7 +2,7 @@
 name: month-close
 description: "Протокол закрытия месяца (Month Close). Стадия 7 каскада ВДВ v9 (PD.METHOD.008). Запускается в первый Пн месяца, до Strategy Session."
 argument-hint: ""
-version: 1.0.0
+version: 1.0.1
 layer: L1
 status: active
 browser_safe: false
@@ -17,6 +17,8 @@ interaction: multi-step
 gates_required: []
 gates_enforced: []
 gates_rationale: "операционный скилл; WP Gate применим только при создании нового РП, не для операционных вызовов"
+audience: user
+runs_on: [claude, kimi]
 ---
 
 # Month Close (протокол закрытия месяца)
@@ -33,7 +35,8 @@ gates_rationale: "операционный скилл; WP Gate применим 
 
 ## БЛОКИРУЮЩЕЕ: пошаговое исполнение
 
-Month Close = протокол. Исполнять ТОЛЬКО пошагово через TodoWrite.
+Month Close = протокол. Исполнять ТОЛЬКО пошагово через список задач.
+Список задач — инструмент, который выдан в этой сессии: TodoWrite или TaskCreate/TaskUpdate (в части сборок Claude Code при `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` выдаётся только второй; отложенный инструмент сначала загрузить поиском инструментов). Ручная нумерация («Шаг X из Y: <название> — выполнен») — только если нет ни того, ни другого: сообщить пилоту одной строкой и записать факт замены в отчёт (issues #561, #563, #1743).
 **Шаг 0 — ПЕРВОЕ действие:** создать список задач прямо сейчас (до любых других действий).
 Каждый шаг алгоритма → отдельная задача (pending → in_progress → completed).
 Переход к следующему — ТОЛЬКО после отметки текущего. Шаг невозможен → blocked (не пропускать молча).
@@ -52,9 +55,9 @@ Month Close = протокол. Исполнять ТОЛЬКО пошагово
 ### 0а. Session-guard: привязка к РП-1 (S-68 — каждый коммит обязан нести реальный РП)
 Month Close сам по себе не рабочий продукт, но `session-open-gate.sh` (S-68) не делает для него исключения — коммит шага ниже (`git commit -m "month-close: close YYYY-MM"`) без привязки к `--wp` будет отклонён. Если сессия уже привязана к другому РП, вторая привязка не нужна:
 ```bash
-HARNESS_ID="${CLAUDE_CODE_SESSION_ID:-}"
+HARNESS_ID=$(bash "${IWE_SCRIPTS:-$HOME/IWE/scripts}/session-guard.sh" whoami --field harness 2>/dev/null) || HARNESS_ID="${CLAUDE_CODE_SESSION_ID:-}"
 SESSION_DIR="${IWE_ROOT:-$HOME/IWE}/.iwe-runtime/sessions"
-AGENT="${IWE_AGENT:-claude-code}"
+AGENT=$(bash "${IWE_SCRIPTS:-$HOME/IWE/scripts}/session-guard.sh" whoami --field agent 2>/dev/null) && [ -n "$AGENT" ] || AGENT="${IWE_AGENT:-claude-code}"
 ALREADY_BOUND=0
 if [ -n "$HARNESS_ID" ]; then
   while IFS= read -r sem; do

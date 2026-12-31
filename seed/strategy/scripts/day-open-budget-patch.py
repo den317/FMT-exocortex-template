@@ -5,12 +5,22 @@
 Replaces whatever the LLM wrote with the actual sum of the h column.
 Reads optional phys_hours override from priorities.yaml; defaults to h_rp
 (multiplier = 1.0x) when not set.
+
+With --params pointing at params.yaml and `multiplier_enabled: false` the line is
+written in the multiplier:off form («~Yh РП всего; мультипликатор не считаю»): no
+physical time, no multiplier value (day-open SKILL.md, step 7). The commit check
+(validate-staged-artifacts.sh) rejects a DayPlan with neither a value nor this
+disclaimer. A missing key, file or flag keeps the multiplier-on form.
 """
 
+import os
 import re
 import sys
 import argparse
 from pathlib import Path
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+from plan_hours import parse_hours_cell  # noqa: E402 — lib path set above
 
 try:
     import yaml as _yaml
@@ -39,15 +49,33 @@ BUDGET_RE = re.compile(
 # never visible either in logs or in the DayPlan itself). Live example: DayPlan
 # 2026-09-01 was left with the bare "103h" from the LLM filler instead of the decorated
 # deterministic line.
-H_CELL_RE = re.compile(r"^(\d+(?:\.\d+)?)h?$")
+# BUGFIX (issue #1855): the local regex `^(\d+(?:\.\d+)?)h?$` rejected the comma decimal
+# («1,5», the Russian way to write 1.5) and reported such a row as an unparsed «h» cell. A row
+# with a non-numeric «#» (an anchor row, «опора») looked like the culprit but was not: its
+# hours are summed like any other row. Cells are now read by the shared parser
+# lib/plan_hours.py, the one day-open-week-sync-patch.py uses for the same column.
 
 ATTENTION_HEADER_RE = re.compile(r"(<summary><b>Требует внимания</b></summary>\s*\n)")
+
+# phys_hours in priorities.yaml is per day; a week-scope «h» column is compared
+# with a week of them (template release 0.43, day-open-week-sync-patch.py).
+DAYS_PER_WEEK = 7
 
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--dayplan", required=True, help="Path to DayPlan .md")
     p.add_argument("--priorities", default=None, help="Path to priorities.yaml (optional)")
+    p.add_argument(
+        "--hours-scope", choices=("day", "week"), default="day",
+        help="week: the «h» column holds week-plan hours (day-open-week-sync-patch.py rebuilt "
+             "the table), so they are compared with phys_hours x DAYS_PER_WEEK, not with one day",
+    )
+    p.add_argument(
+        "--params", default=None,
+        help="Path to params.yaml; multiplier_enabled: false switches the budget line to the "
+             "multiplier:off form (hours of work products only). Missing key = enabled.",
+    )
     return p.parse_args()
 
 
@@ -66,7 +94,7 @@ def sum_plan_hours(text):
     fields let the caller tell "no table today, nothing to sum" (legitimate,
     silent no-op) apart from "table has rows but none looked like an hour
     value" (format drift — the class of bug this script already missed once,
-    see H_CELL_RE comment above)."""
+    see the BUGFIX comments at the top of the file)."""
     in_table = False
     h_col = None
     total = 0.0
@@ -91,10 +119,10 @@ def sum_plan_hours(text):
         # Data row
         if h_col is not None and len(cells) > h_col:
             rows_seen += 1
-            m = H_CELL_RE.match(cells[h_col].strip())
-            if m:
+            hours = parse_hours_cell(cells[h_col])
+            if hours is not None:
                 rows_matched += 1
-                total += float(m.group(1))
+                total += hours
     return total, in_table, rows_seen, rows_matched
 
 
@@ -111,9 +139,13 @@ def today_scoped_hours(text, today_wps):
     Returns None if today_wps is empty (nothing to scope to)."""
     if not today_wps:
         return None
-    wp_res = [re.compile(rf"WP-{re.escape(str(wp).replace('WP-', '').strip())}(?!\d)") for wp in today_wps]
+    # A number with or without leading zeros is one work product: «WP-044» in priorities.yaml
+    # and «WP-44» in the plan table gave about 0 hours before (0.43.0 code audit).
+    nums = [str(int(m.group(1))) for m in (re.match(r"\s*(?:WP-)?(\d+)", str(wp)) for wp in today_wps) if m]
+    wp_res = [re.compile(rf"WP-0*{num}(?!\d)") for num in nums]
     in_table = False
     h_col = None
+    num_col = None
     total = 0.0
     for line in text.splitlines():
         stripped = line.strip()
@@ -128,11 +160,15 @@ def today_scoped_hours(text, today_wps):
             h_col = detect_h_col(cells)
             if h_col is not None:
                 in_table = True
+                # A table rebuilt from the week plan carries the bare WP number in «#».
+                num_col = next((i for i, c in enumerate(cells) if c.strip() == "#"), None)
             continue
-        if h_col is not None and len(cells) > h_col and any(r.search(stripped) for r in wp_res):
-            m = H_CELL_RE.match(cells[h_col].strip())
-            if m:
-                total += float(m.group(1))
+        num_cell = cells[num_col].strip("* ") if num_col is not None and len(cells) > num_col else ""
+        in_num_col = num_cell.isdigit() and str(int(num_cell)) in nums
+        if h_col is not None and len(cells) > h_col and (in_num_col or any(r.search(stripped) for r in wp_res)):
+            hours = parse_hours_cell(cells[h_col])
+            if hours is not None:
+                total += hours
     return total
 
 
@@ -169,6 +205,33 @@ def read_phys_hours(priorities_path):
     return None
 
 
+def read_multiplier_enabled(params_path):
+    """Return False only when params.yaml explicitly sets multiplier_enabled: false.
+
+    Missing path, file or key means enabled (the documented default). Any read or
+    parse error also falls back to enabled, with one warning on stderr: the caller
+    swallows exit codes, so a crash here would leave the budget line unpatched."""
+    if not params_path:
+        return True
+    path = Path(params_path)
+    if not path.exists():
+        return True
+    try:
+        if _YAML_AVAILABLE:
+            with open(path, encoding="utf-8") as f:
+                data = _yaml.safe_load(f) or {}
+            val = data.get("multiplier_enabled") if isinstance(data, dict) else None
+            return not (val is False or str(val).strip().lower() == "false")
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if re.match(r"^multiplier_enabled:\s*false\s*(#.*)?$", line, re.IGNORECASE):
+                return False
+        return True
+    except Exception as exc:  # any read/parse failure: documented default, never crash
+        print(f"budget-patch: params.yaml unreadable ({exc.__class__.__name__}), multiplier stays on",
+              file=sys.stderr)
+        return True
+
+
 def append_attention_finding(text, finding):
     """Same non-blocking-finding pattern as day-open-priorities-patch.py: write
     into the DayPlan's own «Требует внимания» section instead of failing the
@@ -178,26 +241,35 @@ def append_attention_finding(text, finding):
     return (patched, True) if n else (text, False)
 
 
-def patch_budget(text, h_rp, h_phys, today_h=None):
+def patch_budget_off(text, h_rp):
+    """multiplier:off form: the work-product hours and the disclaimer the commit check asks for."""
+    return BUDGET_RE.sub(f"**Портфель в работе:** ~{h_rp:.0f}h РП всего; мультипликатор не считаю", text)
+
+
+def patch_budget(text, h_rp, h_phys, today_h=None, week_scope=False):
     # RELABEL (2026-09-01, Phase 148/WP-484, peer-session consensus with Codex):
     # h_rp is the sum of remaining-effort estimates across every in-flight WP
     # in the plan table — a portfolio-load figure, not a day's capacity (a
     # day physically caps out around 20-24h; this number reproducibly lands
-    # in the hundreds once the H_CELL_RE fix above lets it sum correctly).
+    # in the hundreds once the «h» parsing fix above lets it sum correctly).
     # "Бюджет дня" claimed the latter; keep the number, fix the label. The
     # ~Xh РП / ~N.Nx substrings are unchanged on purpose — both are still
     # matched by protocol-artifact-validate.sh's format checks.
     mult = h_rp / h_phys if h_phys else 1.0
+    phys_label = "физ в неделю" if week_scope else "физ"
     replacement = (
         f"**Портфель в работе:** ~{h_rp:.0f}h РП"
-        f" / ~{h_phys:.0f}h физ"
+        f" / ~{h_phys:.0f}h {phys_label}"
         f" / Плановый мультипликатор ~{mult:.1f}x"
     )
     if today_h is not None:
         # Separate day-scoped figure (same-day follow-up, pilot caught the
         # portfolio-wide number wasn't a day claim) — sourced from
         # priorities.yaml's `today` list, not this table's full row set.
-        replacement += f" / РП на сегодня: ~{today_h:.0f}h"
+        if week_scope:  # week-plan hours: the whole estimate of today's WPs, not a day's work
+            replacement += f" / сумма оценок РП на сегодня: ~{today_h:.0f}h (оценки целиком, не план дня)"
+        else:
+            replacement += f" / РП на сегодня: ~{today_h:.0f}h"
     return BUDGET_RE.sub(replacement, text)
 
 
@@ -214,7 +286,7 @@ def main():
 
     if rows_matched < rows_seen:
         # The table exists and has rows, but at least one didn't parse as an
-        # hour value — the format-drift class of bug (H_CELL_RE comment
+        # hour value — the format-drift class of bug (BUGFIX comment
         # above). Cold review (2026-09-01) caught the original version of this
         # check only covering rows_matched == 0: a table where 2 of 3 rows
         # matched still silently computed an understated total from the
@@ -237,10 +309,21 @@ def main():
         print("budget-patch: plan table has no rows — skipping", file=sys.stderr)
         return
 
-    h_phys = read_phys_hours(args.priorities) or h_rp
+    if not read_multiplier_enabled(args.params):
+        patched = patch_budget_off(text, h_rp)
+        if patched == text:
+            print(f"budget-patch: budget line not found or already correct (h_rp={h_rp})", file=sys.stderr)
+            return
+        dayplan.write_text(patched, encoding="utf-8")
+        print(f"budget-patch: ~{h_rp:.0f}h РП всего (multiplier off)", file=sys.stderr)
+        return
+
+    phys_day = read_phys_hours(args.priorities)
+    week_scope = args.hours_scope == "week" and bool(phys_day)
+    h_phys = phys_day * DAYS_PER_WEEK if week_scope else (phys_day or h_rp)
     today_wps = read_today_wps(args.priorities)
     today_h = today_scoped_hours(text, today_wps)
-    patched = patch_budget(text, h_rp, h_phys, today_h)
+    patched = patch_budget(text, h_rp, h_phys, today_h, week_scope)
 
     if patched == text:
         print(f"budget-patch: budget line not found or already correct (h_rp={h_rp})", file=sys.stderr)
@@ -249,7 +332,9 @@ def main():
     dayplan.write_text(patched, encoding="utf-8")
     mult = h_rp / h_phys if h_phys else 1.0
     today_suffix = f" / сегодня ~{today_h:.0f}h" if today_h is not None else ""
-    print(f"budget-patch: ~{h_rp:.0f}h РП / ~{h_phys:.0f}h физ / ~{mult:.1f}x{today_suffix}", file=sys.stderr)
+    scope_suffix = " в неделю" if week_scope else ""
+    print(f"budget-patch: ~{h_rp:.0f}h РП / ~{h_phys:.0f}h физ{scope_suffix} / ~{mult:.1f}x{today_suffix}",
+          file=sys.stderr)
 
 
 if __name__ == "__main__":

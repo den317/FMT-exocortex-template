@@ -13,6 +13,12 @@
 # Им считают время протоколы (memory/protocol-work.md §2) и утренний сборщик.
 timezone:
 
+# Регион установки (WP-406, лёгкий онбординг v1.0.2): какой сайт называет
+# онбординг в ответ на вопрос об аккаунте и подписке.
+#   ru         — https://system-school.ru
+#   иное/пусто — https://aisystant.com
+region: ru
+
 # === Протоколы ===
 
 # Day Open: проверка видео за предыдущий день
@@ -24,6 +30,15 @@ video_check: true
 #   none      — календарь не используется: без проверки, без секции в DayPlan, коннектор не подключается
 calendar_source: connector
 
+# Создание РП (scripts/create-wp.sh, скилл wp-new, issue #1503): добавлять ли строку нового РП
+# в таблицу «План» текущего WeekPlan.
+#   true  — добавлять (по умолчанию, ключ не задан = true)
+#   false — РП попадает только в карточку и реестр; в план недели — по отдельному слову.
+#           Только буквально false, без кавычек: "false", False, no не действуют.
+#           Стратегическая сессия при утверждении плана добавляет строку независимо от ключа.
+# Флаги скрипта --no-weekplan / --weekplan важнее ключа.
+wp_new_add_to_weekplan: true
+
 # Day Open: стиль заголовков секций в DayPlan (issue #496)
 #   details  — <details><summary> (по умолчанию; сворачивается в GitHub/VS Code,
 #               раскрывается как HTML-текст в Obsidian и похожих markdown-вьюерах)
@@ -32,6 +47,17 @@ calendar_source: connector
 # Пока применяется только к day-open-scaffold.sh; build-active-wp.py и
 # day-open-llm-fill.py всё ещё печатают details независимо от этого параметра.
 dayplan_weekplan_heading_style: details
+
+# Day Open: фоновое обновление снимка квалификации для персонального руководства (issue #1691).
+# Раз в 10 дней (по возрасту снимка) Day Open запускает scripts/update-derived-snapshot.py: он
+# открывает короткую headless-сессию Claude Code (расходует токены) и пишет итог в
+# <репозиторий управления>/logs/personal-guide-update.log.
+#   true  — обновлять (по умолчанию, ключ не задан = true)
+#   false — не обновлять: headless-сессия не открывается, токены не тратятся, в журнале одна строка
+#           «SKIPPED: personal_guide_enabled is false ...»; руководство собирается по последнему
+#           имеющемуся снимку. Работает для любого запуска скрипта (Day Open, расписание, вручную).
+#           Только буквально false, без кавычек: "false", False, no не действуют.
+personal_guide_enabled: true
 
 # Day Close: расчёт мультипликатора IWE (требует WakaTime API key)
 multiplier_enabled: true
@@ -55,6 +81,27 @@ backup_dir: ""
 #   false — пропустить оба шага целиком (свой бэкап через расширение
 #           week-close.after.*.md — встроенный шаг тогда не нужен и не мешает)
 backup_enabled: true
+
+# Week Close §7g: строка о секретах, лежащих открытыми файлами (WP-529 Ф290, этап 1).
+# Только чтение, значения не показываются, в WeekReport не пишется.
+#   true  — по умолчанию (ключа нет = включено): одна строка в чат при находках
+#   false — шаг пропускается
+# Подробный отчёт человек запускает сам: bash scripts/iwe-secret-report.sh
+secrets_report_enabled: true
+
+# Хранилище секретов (WP-529 Ф290, этап 2, уровень А): программа WakaTime в закрытии дня
+# получает ключ из зашифрованного хранилища (bash scripts/iwe-secret.sh), а не из открытого файла.
+#   false — по умолчанию (ключа нет = выключено): всё как раньше
+#   true  — включено; если хранилище не выдало ключ, WakaTime не считается, открытый файл
+#           не читается (возврата к открытому файлу нет — выключить можно только этим ключом)
+# Подготовка: iwe-secret.sh init; iwe-secret.sh add WAKATIME_API_KEY;
+#   iwe-secret.sh allow wakatime-day-total WAKATIME_API_KEY <python3> <путь к scripts/wakatime-day-total.py>
+#   Ключ, который WakaTime принимает только как ключ расширения редактора, даёт лишь сегодняшний день.
+#   Если прямой запуск scripts/wakatime-day-total.py считает прошедшие дни благодаря WAKATIME_OAUTH_TOKEN —
+#   положите токен под этим именем и разрешите потребителю его; иначе — ключ из файла, который читает
+#   прямой запуск. python3 — постоянный путь (например /usr/bin/python3), не из виртуального окружения.
+#   Перенос ключа из файла без показа: bash scripts/iwe-secret.sh help (команды вводить по одной строке).
+secrets_vault_enabled: false
 
 # Чем делать бэкап (WP-7 Ф267). Ключ не задан = tar (архивы), переключения на restic само не будет.
 #   tar    — архив всего каталога IWE; куда — backup_dir (либо iCloud на macOS).
@@ -126,10 +173,30 @@ scheduler_model_day_plan: claude-sonnet-4-6
 scheduler_model_day_close: claude-sonnet-4-6
 scheduler_model_note_review: claude-haiku-4-5-20251001
 
+# === Экстрактор: модели фоновых сценариев (issue #1746) ===
+
+# Алиас модели для сценариев roles/extractor/scripts/extractor.sh. По умолчанию
+# ключей нет: Экстрактор берёт модель Claude Code по умолчанию, как раньше.
+# Порядок: ключ сценария > scheduler_model_extractor > модель CLI по умолчанию.
+# Ключи сценариев: scheduler_model_inbox_check, scheduler_model_git_diff_feed,
+# scheduler_model_session_close_feed, scheduler_model_knowledge_audit (audit),
+# scheduler_model_session_close, scheduler_model_on_demand.
+# --model, уже заданный в AI_CLI_EXTRA_FLAGS / IWE_EXTRACTOR_INBOX_AI_FLAGS, важнее.
+# Пустое значение — ошибка конфигурации, сценарий не запускается.
+# scheduler_model_extractor: claude-sonnet-4-6
+# scheduler_model_inbox_check: claude-haiku-4-5-20251001
+
 # === Расширения ===
 
 # Директория с пользовательскими расширениями протоколов
 extensions_dir: extensions
+
+# Подписка на паки других авторов (/pack-subscribe, экспериментально): свой каталог паков
+# в дополнение к поставляемому. Адрес https://… или путь к файлу (относительно рабочей папки
+# или от ~). Запись с тем же именем заменяет поставляемую; записи с offered: internal-only
+# не показываются и не подключаются. Есть extensions/pack-catalog.yaml — он важнее этого ключа.
+# Ключа нет — только поставляемый каталог.
+# pack_catalog_url: https://example.org/pack-catalog.yaml
 
 # === Накопительный черновик недельного поста (S-19) ===
 

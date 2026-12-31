@@ -23,7 +23,8 @@
 #     heals on the next run without any manual step; the run after that is a no-op
 #   3 template copy edited and no base in the template repo: refusal as before
 #   4 no merge base anywhere: refusal as before
-#   5 old layout (base in the template repo): 3-way merge as before
+#   5 old layout (base in the template repo), unedited template copy: replaced without a merge
+#     (0.42 rc.10: the legacy base is substituted, a merge conflicted on every placeholder line)
 #   6 the pilot edited a line upstream also changed: conflict markers, exit 49
 #   7 author_mode with an unpromoted edit of the template copy: the author guard
 #     still runs first, the file stays untouched
@@ -34,7 +35,8 @@
 #     one, the installed manifest vouches for it
 #  10 a broken git (macOS after an update: "xcrun: error", exit 1 for everything) must not
 #     empty the workspace copy: git merge-file failed without a conflict, so no merge result
-#  11 the same in the old layout, for the template copy
+#  11 the same in the old layout: the unedited template copy is replaced without git, never emptied;
+#     the workspace merge still fails on the broken git and keeps the marker
 #  12 an empty template copy equal to an empty base is not "unedited"
 #  13 the heal run ends in a workspace conflict, the pilot resolves it, the next release changes
 #     CLAUDE.md again: the template copy still follows (post-release audit of v0.41.0)
@@ -184,10 +186,13 @@ for stub in launchctl osascript claude crontab systemctl open caffeinate; do
 done
 # macOS mktemp -d without a template ignores $TMPDIR and writes into the user's real temp
 # directory; give it one. Any other call goes to the real mktemp untouched.
-cat > "$SHIM_DIR/mktemp" <<'SHIM'
+# The real mktemp is resolved here, not assumed at /usr/bin: NixOS keeps it in the system
+# profile, and the hardcoded path failed every update run of this test there (0.42 rc.9 red team, Н5).
+REAL_MKTEMP=$(command -v mktemp) || { echo "FAIL: mktemp not found in PATH" >&2; exit 1; }
+cat > "$SHIM_DIR/mktemp" <<SHIM
 #!/bin/bash
-if [ "$#" -eq 1 ] && [ "$1" = "-d" ]; then exec /usr/bin/mktemp -d "${TMPDIR:-/tmp}/tmp.XXXXXXXX"; fi
-exec /usr/bin/mktemp "$@"
+if [ "\$#" -eq 1 ] && [ "\$1" = "-d" ]; then exec "$REAL_MKTEMP" -d "\${TMPDIR:-/tmp}/tmp.XXXXXXXX"; fi
+exec "$REAL_MKTEMP" "\$@"
 SHIM
 chmod +x "$SHIM_DIR"/*
 # A git that does not work, as on a macOS whose Command Line Tools went missing after an update.
@@ -265,6 +270,7 @@ write_manifest() {
     # фикстурный манифест доставляет его, как это делает настоящий генератор.
     mkdir -p "$1/setup/lib"
     cp "$ROOT/setup/lib/apply-op.sh" "$1/setup/lib/apply-op.sh"
+    cp "$ROOT/setup/lib/codex-hooks-report.sh" "$1/setup/lib/codex-hooks-report.sh"
     python3 - "$1" "$2" <<'PY'
 import hashlib
 import json
@@ -274,7 +280,7 @@ import sys
 root, version = pathlib.Path(sys.argv[1]), sys.argv[2]
 files = [
     {"path": path, "sha256": hashlib.sha256((root / path).read_bytes()).hexdigest()}
-    for path in ("CLAUDE.md", "update.sh", "setup/lib/apply-op.sh")
+    for path in ("CLAUDE.md", "update.sh", "setup/lib/apply-op.sh", "setup/lib/codex-hooks-report.sh")
 ]
 manifest = {"schema_version": 2, "version": version, "files": files, "deprecated_files": []}
 (root / "update-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -507,7 +513,7 @@ build_case legacy legacy
 expected_workspace_copy "$CASE_DIR/expected-ws.md" yes
 run_update
 check "5 exit 0" rc_is 0
-check "5 the template copy goes through the 3-way merge" log_has "(3-way merge, чисто)"
+check "5 the unedited template copy is replaced without a merge" log_has "слияние не нужно"
 check "5 the new shortcut is not used when a template base exists" log_lacks "$B1_LINE"
 check "5 the template copy is upstream's CLAUDE.md" same "$SD/CLAUDE.md" "$UP/CLAUDE.md"
 check "5 the template base advances to upstream" same "$SD/.claude.md.base" "$UP/CLAUDE.md"
@@ -598,13 +604,12 @@ check "10 git repaired: the workspace copy is merged with the pilot line kept" s
 
 echo "=== case 11: a broken git must not empty the template copy either (old layout) ==="
 build_case brokenlegacy legacy
-cp "$SD/CLAUDE.md" "$CASE_DIR/template-before.md"
-cp "$SD/.claude.md.base" "$CASE_DIR/template-base-before.md"
 EXTRA_PATH="$BROKEN_GIT_DIR" run_update
 check "11 broken git: exit 49" rc_is 49
-check "11 broken git: the template copy is untouched" same "$SD/CLAUDE.md" "$CASE_DIR/template-before.md"
+check "11 broken git: the unedited template copy is upstream's, no git needed" same "$SD/CLAUDE.md" "$UP/CLAUDE.md"
 check "11 broken git: the template copy is not empty" test -s "$SD/CLAUDE.md"
-check "11 broken git: the template base does not advance" same "$SD/.claude.md.base" "$CASE_DIR/template-base-before.md"
+check "11 broken git: the template base follows the replaced copy" same "$SD/.claude.md.base" "$UP/CLAUDE.md"
+check "11 broken git: the marker stays" test -f "$SD/.update-incomplete"
 check "11 broken git: the failure is reported as a git failure" log_has "git merge-file не выдал слияния"
 
 echo "=== case 12: an empty template copy equal to an empty base is not unedited ==="
@@ -902,6 +907,16 @@ check "28 the shortcut ran" log_has "$B1_LINE"
 check "28 the message tells the edit stays in the clone's history" log_has "остаётся в его истории git"
 check "28 the template copy is upstream's v2" same "$SD/CLAUDE.md" "$UP/CLAUDE.md"
 check "28 the pilot's commit is untouched: HEAD still holds the edit" test -n "$(git -C "$SD" show HEAD:CLAUDE.md | grep -xF -- "$EDIT_LINE")"
+
+echo "=== case 29: an untouched template copy with install-time paths does not trip the install-path guard (#1493) ==="
+build_case bakedpath modern
+printf 'Working directory baked at install time: %s/\n' "$WS" >> "$SD/CLAUDE.md"
+cp "$SD/CLAUDE.md" "$CASE_DIR/template-before.md"
+run_update
+check "29 exit 49 (the refusal, not the guard abort)" rc_is 49
+check "29 the refusal is reported" log_has "$REFUSAL_LINE"
+check "29 the template copy is untouched" same "$SD/CLAUDE.md" "$CASE_DIR/template-before.md"
+check "29 the install-path guard does not stop the update" log_lacks "чтобы не оставить install paths"
 
 echo
 echo "Result: $PASS_COUNT PASS, $FAIL_COUNT FAIL"

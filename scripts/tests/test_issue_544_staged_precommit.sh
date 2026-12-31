@@ -26,6 +26,9 @@ bad()  { echo "FAIL: $1"; fail=$((fail + 1)); }
 WS="$TMP/ws"
 mkdir -p "$WS/FMT-exocortex-template/scripts"
 cp "$ROOT/scripts/validate-staged-artifacts.sh" "$WS/FMT-exocortex-template/scripts/"
+# The validator reads DayPlan section headings from the language catalogs (WP-610 F9).
+mkdir -p "$WS/FMT-exocortex-template/.claude"
+cp -R "$ROOT/.claude/lib" "$WS/FMT-exocortex-template/.claude/"
 GOV="$WS/${GOVERNANCE_REPO:-DS-strategy}"
 mkdir -p "$GOV/.githooks" "$GOV/current"
 cp "$ROOT/seed/strategy/.githooks/pre-commit" "$GOV/.githooks/pre-commit"
@@ -267,6 +270,9 @@ fi
 grep -qF 'python3 не резолвится' "$TMP/c12.err" \
     && ok "fail-closed без резолвера называет причину" \
     || bad "fail-closed без резолвера называет причину"
+grep -qF 'python3 -m pip install --user pyyaml' "$TMP/c12.err" \
+    && ok "fail-closed без резолвера называет PyYAML и команду установки" \
+    || bad "fail-closed без резолвера называет PyYAML и команду установки"
 mv "$WS/FMT-exocortex-template/scripts/lib/find-python3.sh.away" "$WS/FMT-exocortex-template/scripts/lib/find-python3.sh"
 git -C "$GOV" reset -q
 rm -f "$GOV/current/DayPlan 2026-09-03.md" "$WS/memory/day-rhythm-config.yaml"

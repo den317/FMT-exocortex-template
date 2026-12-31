@@ -40,11 +40,28 @@ iwe_env_get() {
 # (IWE_ROOT_ARG, a third variant seen in some scripts, is intentionally NOT
 # consulted here — callers that need a positional-arg override should pass
 # it as EXPLICIT instead of adding a 4th env var to this precedence chain.)
+#
+# The library is installed at two depths. Three levels up is the root for
+# <root>/FMT-exocortex-template/scripts/lib and <root>/<governance>/scripts/lib.
+# Two levels up is the root for the workspace copy <root>/scripts/lib; there
+# three levels up is the root's parent, which may carry its own .iwe-runtime
+# and .exocortex.env (issue #1431). The two-level candidate is accepted only by
+# the strict FMT-exocortex-template/ marker and never reads .exocortex.env: in
+# the template layout that candidate is the template checkout, whose own
+# .exocortex.env must not override the workspace root.
 iwe_resolve_root() {
   local explicit="${1:-}" library_root configured
   [ -n "$explicit" ] && { printf '%s\n' "$explicit"; return 0; }
   [ -n "${IWE_WORKSPACE:-}" ] && { printf '%s\n' "$IWE_WORKSPACE"; return 0; }
   [ -n "${IWE_ROOT:-}" ] && { printf '%s\n' "$IWE_ROOT"; return 0; }
+
+  # Both candidates climb the logical path the library was sourced from: a
+  # physical lib/ first would move them when lib/ itself is a symlink.
+  library_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." 2>/dev/null && pwd -P) || return 1
+  if [ -d "$library_root/FMT-exocortex-template" ]; then
+    printf '%s\n' "$library_root"
+    return 0
+  fi
 
   library_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." 2>/dev/null && pwd -P) || return 1
   if [ -f "$library_root/.exocortex.env" ]; then
@@ -444,15 +461,23 @@ iwe_calendar_source() {
 # file prints nothing, meaning "use the host's system zone" (/etc/localtime) —
 # callers set TZ only when this prints a value. A value with no zoneinfo file
 # behind it warns on stderr and also prints nothing: glibc silently treats an
-# unknown TZ as UTC, which is worse than the system zone.
+# unknown TZ as UTC, which is worse than the system zone. With no zoneinfo
+# database at all (Git Bash on Windows, issue #1734) the value cannot be checked
+# and `TZ=<name> date` silently prints UTC there, so it is the same case: warn,
+# print nothing, keep the system zone (which Git Bash reports correctly).
+# IWE_ZONEINFO_DIRS (space-separated) replaces the default database list; tests
+# use it to reproduce a host without a database.
 iwe_timezone() {
   local file="${1:-}" value
   [ -f "$file" ] || return 0
   value=$(grep -E '^timezone:' "$file" 2>/dev/null | head -1 \
     | sed -E 's/^timezone:[[:space:]]*//; s/[[:space:]]+#.*$//; s/[[:space:]]+$//; s/^["'"'"']//; s/["'"'"']$//')
   [ -n "$value" ] || return 0
-  local zdir found_db=false
-  for zdir in ${TZDIR:+"$TZDIR"} /usr/share/zoneinfo /etc/zoneinfo /var/db/timezone/zoneinfo /usr/lib/zoneinfo; do
+  # The directory list is split on blanks whatever IFS the caller set.
+  local IFS=$' \t\n' zdir found_db=false
+  local zdirs="${IWE_ZONEINFO_DIRS-/usr/share/zoneinfo /etc/zoneinfo /var/db/timezone/zoneinfo /usr/lib/zoneinfo}"
+  # shellcheck disable=SC2086 # word splitting of the directory list is intended
+  for zdir in ${TZDIR:+"$TZDIR"} $zdirs; do
     [ -d "$zdir" ] || continue
     found_db=true
     if [ -f "$zdir/$value" ]; then
@@ -460,9 +485,8 @@ iwe_timezone() {
       return 0
     fi
   done
-  # No zoneinfo database at all (e.g. Git Bash): trust the value as given.
   if [ "$found_db" = false ]; then
-    echo "$value"
+    echo "WARN: params.yaml: базы часовых поясов нет, проверить timezone «${value}» нечем, использую системный" >&2
     return 0
   fi
   echo "WARN: params.yaml: timezone «${value}» не найден в базе часовых поясов, использую системный" >&2

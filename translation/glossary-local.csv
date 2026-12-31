@@ -1,0 +1,142 @@
+term_ru,term_en,context,notes,tier,only_as
+Dual-mode setup script,Dual-mode setup script,Environment configuration,SETUP_CI flag support; pending_review=true,3
+Headless-адаптер,Headless adapter,Agent inbox runtime,IWE dispatcher implementation; pending_review=true,3
+bearer-заголовок как третий auth-mode,Bearer Header Authentication Mode,authentication protocol extension,backward-compatible multi-channel auth; pending_review=true,3
+Авто-триггер субагент-ревью,Auto-trigger sub-agent review,CI section creation,IWE-specific automation; pending_review=true,3
+Агрегат,Aggregate,DDD tactical patterns,Core DDD term,2
+Адаптер Claude Code,Claude Code adapter,Reference implementation,IWE component mapping; pending_review=true,3
+Антикоррупционный слой,Anti-Corruption Layer,DDD integration patterns,Abbrev. ACL common,2
+Артефакт,Artifact,systems engineering deliverable or output,"Also spelled ""artefact"" (British). approved by pilot 2026-11-19 (WP-620); move to the graph (WP-617 Phase 5)",2
+Архитектура,Architecture,system and software design structure,Standard SE/DDD term,2
+Атрофия мышления при ежедневной работе с ИИ,Cognitive Atrophy With Daily AI Use,professional development risk,IWE-specific cognitive concern; pending_review=true,3
+Аудит,Audit,Audit process,,1
+Блокирующее правило,Blocking rule,Mandatory rule,,1
+Бэклог,Backlog,agile product/sprint planning,straightforward; approved by pilot 2026-11-20 (WP-620); move to the graph (WP-617 Phase 5),2
+Верификация,Verification,QA and requirements validation,distinct from Validation,2
+Веха,Milestone,marking key project checkpoint,standard PM term,2
+Диагностика устаревания ЦД,Digital twin staleness diagnosis,State verification,IWE-specific freshness check; pending_review=true,3
+Дисциплина,Discipline,Engineering methodology / IWE,Standard methodology term,2
+Дорожная карта,Roadmap,strategic planning timeline document,compound noun; no hyphen preferred,2
+Заинтересованная сторона,Stakeholder,requirements and systems engineering,Standard SE/BABOK term,2
+Закрытие,Closing,ORZ Closing phase,approved by pilot 2026-11-20 (WP-620); move to the graph (WP-617 Phase 5),1,the ORZ Closing phase or the name of the IWE development pipeline station
+Замена терминологии,Multi-pass terminology replacement,Semantic consistency,IWE-specific peer verification; pending_review=true,3
+Знание,Knowledge,learning and knowledge management,cognitive domain; approved by pilot 2026-11-19 (WP-620); move to the graph (WP-617 Phase 5),2
+Интеграция,Integration,system or service integration,straightforward,2
+Интерфейс,Interface,system boundary and integration design,Standard technical term,2
+Инфраструктура,Infrastructure,deployment and operational environment,Standard DevOps/SE term,2
+Инцидент,Incident,unplanned event disrupting service,ITIL/SRE standard term,2
+Исполнитель роли,Role Performer,IWE / organizational modeling,Also Actor in some frameworks,2
+Итерация,Iteration,agile development cycle unit,standard agile term,2
+Карта контекстов,Context Map,DDD strategic design,Core DDD term,2
+Компетенция,Competency,HR and capability frameworks,broader than Skill,2
+Компонент,Component,system decomposition and design,Standard SysML/UML term,2
+Конвейер,pipeline,Automated pipeline,approved by pilot 2026-11-20 (WP-620); move to the graph (WP-617 Phase 5),1
+Контракт хоста для IWE,Host contract,Platform requirements layer,IWE-specific interface spec; pending_review=true,3
+Контур IWE,IWE perimeter,Pilot control boundary,IWE-specific control zone; pending_review=true,3
+Конфигурация,Configuration,system or application settings,straightforward,2
+Концепция,Concept,conceptual modeling and domain design,"Not ""conception""; avoid ambiguity",2
+Культура безопасности пилота,Pilot security culture,Data protection habits,IWE-specific practice framework; pending_review=true,3
+Манифест,Manifest,deployment or package declaration files,e.g. Kubernetes manifest,2
+Мастерство,Mastery,competency and skill development models,implies high-level expertise,2
+Машина IWE,IWE machine,Infrastructure substrate,IWE-specific platform instance; pending_review=true,3
+Метод,Method,Engineering practice / methodology,General term; context-dependent,2
+Миграция,Migration,data or schema migration processes,straightforward,2
+Модуль,Module,software and system decomposition,Slightly lower-level than component,2
+Мониторинг,Monitoring,observing system health and metrics,standard SRE/ops term,2
+Наблюдаемость,Observability,measuring system internal state externally,SRE term; logs+metrics+traces,2
+Навык,Skill,individual capability or ability,narrower than Competency,2
+Надсистема,Supersystem,Systems engineering / IWE,Also Wider System; uncertain mapping,2
+Напарник,Peer partner,Peer agent in DP.SC.154,approved by pilot 2026-11-20 (WP-620); move to the graph (WP-617 Phase 5),1
+Область знаний,Knowledge Domain,DDD bounded context and ontology design,"Also ""Body of Knowledge"" in standards",2
+Общий язык,Ubiquitous Language,DDD strategic design,Not Universal Language,2
+Ограничение,Constraint,design and requirements engineering,"Also ""limitation"" in some contexts",2
+Ограниченный контекст,Bounded Context,DDD strategic design,Core DDD term,2
+Онтология,Ontology,formal knowledge representation model,Used in semantic/conceptual modeling,2
+Операция,Operation,unit of work or system action,"context-dependent; also ""procedure""",2
+Опыт,Experience,practitioner background and expertise,also can mean experiment in sci context,2
+Открытие,Opening,ORZ Opening phase,approved by pilot 2026-11-20 (WP-620); move to the graph (WP-617 Phase 5),1,the ORZ Opening phase or the name of the IWE development pipeline station
+Оценка,Assessment,evaluating system or process state,"also ""estimation"" in planning contexts",2
+Пак,Pack,Knowledge pack,,1
+Память,Memory,Event sourcing pattern,Observed events + derived aggregates; pending_review=true,3
+Персона,Persona,Digital twin decomposition,IWE-specific declarative model; pending_review=true,3
+Платформа,Platform,technology stack and deployment context,Standard technical term,2
+Подсистема,Subsystem,Systems engineering decomposition,Standard universal term,2
+Понимание,Understanding,learning outcomes and comprehension,deeper than Knowledge,2
+Постмортем,Postmortem,analysis after incident or failure,"also ""post-incident review""",2
+Поток,Flow/Stream,Learning or work stream,,1
+Предметная область,Domain,DDD modeling and design,Core DDD term,2
+Принцип BYOB,BYOB principle,Infrastructure ownership,Bring Your Own Base; pending_review=true,3
+Приоритет,Priority,task/backlog item ordering,straightforward,2
+Проактивный,Proactive,describing anticipatory risk management,adj; widely adopted as-is,2
+Прогресс,Progress,tracking advancement toward goals,universal term,2
+Проекция,Projection,Runtime compilation,IWE-specific runtime adaptation; pending_review=true,3
+Протокол,Protocol,communication and integration design,Standard networking/SE term,2
+Профиль,Profile,describing characteristic configuration or pattern,"context-dependent; also ""baseline""",2
+Рабочий продукт,Work Product,WP abbreviation retained,,1
+Рабочий ход,Work turn,Turn in peer session,,1
+Развёртывание,Deployment,releasing software to environment,straightforward,2
+Различение,Distinction,Key conceptual distinction,,1
+Ревью,Review,code review or document review,informal borrowing from English,2
+Реестр,Registry,centralized repository or catalog,"Not ""register""; context-dependent",2
+Резервная копия,Backup,Data persistence method,IWE-specific critical data; pending_review=true,3
+Репозиторий,Repository,DDD tactical patterns,Core DDD term,2
+Ретроспектива,Retrospective,agile ceremony after iteration ends,standard Scrum ceremony,2
+Рефакторинг,Refactoring,code restructuring without behavior change,straightforward,2
+Ролевой префикс,Role prefix,Role activation prefix,,1
+Рубеж работы,Work milestone,Decision point in workflow,,1
+Семантика-сначала,Semantics-first integration,Layered runtime integration,IWE-specific sequencing priority; pending_review=true,3
+Сервис,Service,SOA DDD and microservices design,Standard DDD/SOA term,2
+Сервис предметной области,Domain Service,DDD tactical patterns,Distinct from Application Service,2
+Сессия,Session,runtime interaction and state management,Standard software/networking term,2
+Системное мышление,Systems Thinking,Systems engineering / IWE,Discipline/methodology term,2
+Скилл,Skill,Agent skill/capability,,1
+Скрипт,Script,automation or build scripting,straightforward,2
+Слот exocortex/CLAUDE.md,Exocortex slot,Workspace backup location,IWE-specific governance separation; pending_review=true,3
+Событие предметной области,Domain Event,DDD tactical patterns / event-driven,Core DDD term,2
+Совместимость нескольких драйверов БД через duck-typing коннекта,Database Driver Compatibility Duck Typing,database abstraction layer,heterogeneous environment support; pending_review=true,3
+Созидатель,Creator,Person building value in IWE,core term,1
+Состояние гонки в диспетчере,Dispatcher race condition,Git reset after agent work,IWE-specific headless dispatch; pending_review=true,3
+Спринт,Sprint,time-boxed agile development cycle,Scrum-specific term,2
+Среда,Environment,IWE working environment,,1
+Ступень мастерства,Mastery stage,cp-profile level 1-5,,1
+Траектория,Trajectory,describing path of system or project evolution,"also ""path"" in some contexts",2
+Траектория развития,Development Trajectory,describing planned growth or evolution path,"also ""growth path"" or ""roadmap""",2
+Требование,Requirement,systems and software requirements,Core SE/SysML/INCOSE term,2
+Фабрика,Factory,DDD tactical patterns / creational patterns,Can also be Abstract Factory,2
+Фаза,Phase,project lifecycle and process modeling,Standard PM/SE lifecycle term,2
+Форматирование,Formatting,Document formatting,,1
+Функциональное место,Functional Position,IWE / organizational design,uncertain,2
+Хук,Hook,event-driven or lifecycle callbacks,e.g. Git hooks or framework hooks,2
+Шаблон,Template,document or code generation patterns,also means Pattern in some contexts; approved by pilot 2026-11-20 (WP-620); move to the graph (WP-617 Phase 5),2
+Шаг,Step,process workflow and procedure design,"Also ""stage"" depending on context",2
+Шифрование,Encryption,Data protection method,Standard security technique; pending_review=true,3
+Обещание платформы и IWE,Platform and IWE Promise,change accounting (WP-611),approved by pilot 2026-11-07; move to the graph (WP-617 Phase 5),2
+Изменение,Change,change accounting (WP-611),approved by pilot 2026-11-07; move to the graph (WP-617 Phase 5),2
+Фича,Feature,change accounting (WP-611),approved by pilot 2026-11-07; move to the graph (WP-617 Phase 5),2
+Улучшение,Improvement,change accounting (WP-611),approved by pilot 2026-11-07; move to the graph (WP-617 Phase 5),2
+Исправление,Fix,change accounting (WP-611),approved by pilot 2026-11-07; move to the graph (WP-617 Phase 5),2
+Релиз,Release,change accounting (WP-611),approved by pilot 2026-11-07; move to the graph (WP-617 Phase 5),2
+IWE по шаблону,Template-based IWE,change accounting (WP-611),approved by pilot 2026-11-07; move to the graph (WP-617 Phase 5),2
+IWE у вендора,Vendor-hosted IWE,change accounting (WP-611),approved by pilot 2026-11-07; move to the graph (WP-617 Phase 5),2
+IWE у разработчика,Developer IWE,change accounting (WP-611),approved by pilot 2026-11-07; move to the graph (WP-617 Phase 5),2
+Система,System,change accounting (WP-611),approved by pilot 2026-11-07; move to the graph (WP-617 Phase 5),2
+Общая цель,Common objective,"Evaporating Cloud method (TOC, MIM.M.015)","approved by pilot 2026-11-09 (WP-581 Phase 28; method-library PR #3); move to the graph (WP-617 Phase 5)",2
+Необходимость,Requirement,"Evaporating Cloud method (TOC, MIM.M.015); elements B and C","approved by pilot 2026-11-09 (WP-581 Phase 28; method-library PR #3); move to the graph (WP-617 Phase 5)",2
+Действие D/D' конфликтного облака,Prerequisite,"Evaporating Cloud method (TOC, MIM.M.015); the Russian card says «действие»","approved by pilot 2026-11-09 (WP-581 Phase 28; method-library PR #3); move to the graph (WP-617 Phase 5)",2
+Сила,Strength,"Unpacking a Concern method (DP.METHOD.053); of a dissatisfaction, 1-5","approved by pilot 2026-11-09 (WP-581 Phase 28; method-library PR #3); move to the graph (WP-617 Phase 5)",2
+Ближайшее действие,Nearest action,"Unpacking a Concern method (DP.METHOD.053)","approved by pilot 2026-11-09 (WP-581 Phase 28; method-library PR #3); move to the graph (WP-617 Phase 5)",2
+Двойной выход,double output,IWE team practice,approved by pilot 2026-11-19 (WP-620); move to the graph (WP-617 Phase 5),2
+Ядро,core,IWE team practice,approved by pilot 2026-11-19 (WP-620); move to the graph (WP-617 Phase 5),2
+Активный круг,active circle,IWE team practice,approved by pilot 2026-11-19 (WP-620); move to the graph (WP-617 Phase 5),2
+Ведущий разработчик,Lead Developer,IWE team practice,approved by pilot 2026-11-19 (WP-620); move to the graph (WP-617 Phase 5),2
+Синк команды,team sync,IWE team practice,approved by pilot 2026-11-19 (WP-620); move to the graph (WP-617 Phase 5),2
+Синк,sync,IWE team practice: short form of «Синк команды»,approved as a candidate by pilot 2026-12-10 (WP-620 Phase 4); move to the graph (WP-617 Phase 5),2
+Ведущий встречи,meeting facilitator,IWE team practice,approved by pilot 2026-11-19 (WP-620); move to the graph (WP-617 Phase 5),2
+Кворум,quorum,IWE team practice,approved by pilot 2026-11-19 (WP-620); move to the graph (WP-617 Phase 5),2
+Асинхронное решение,Async decision,IWE team practice,approved by pilot 2026-11-19 (WP-620); move to the graph (WP-617 Phase 5),2
+Проектирование,Design,IWE development pipeline station,approved by pilot 2026-11-20 (WP-620); move to the graph (WP-617 Phase 5),2,the name of the IWE development pipeline station
+Работа,Work,IWE development pipeline station,approved by pilot 2026-11-20 (WP-620); move to the graph (WP-617 Phase 5),2,the name of the IWE development pipeline station
+Проверка,Verification,IWE development pipeline station and project board column,approved by pilot 2026-11-20 (WP-620); move to the graph (WP-617 Phase 5),2,the name of the IWE development pipeline station or of the project board column
+Верификатор,Verifier,IWE role VR.R.001 (in IWE: R23),approved by pilot 2026-11-20 (WP-620); English name is in the VR.R.001 card - drops out when the snapshot serves it,2,
+Тупик,Ceiling,diagnostic state,D.155 maps this state to Потолок; DP.ONT.001 records its English name,2,the second of the four practitioner states (stable results with no growth)
+Заготовка,Seed,stage of the creative pipeline (Note → Draft → Seed → Post),"the snapshot maps PD.WP.004 «Draft (Заготовка)» to Draft, which collides with Черновик = Draft where the text says Черновик ≠ Заготовка; the previous EN learning path used Seed; move to the graph (WP-617 Phase 5)",2,the stage between a private draft and a promoted post in the creative pipeline

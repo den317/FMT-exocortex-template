@@ -16,7 +16,6 @@ description: "Операционный файл памяти IWE"
 
 > `{{GOVERNANCE_REPO}}` в путях ниже — имя репозитория управления из `.exocortex.env` (`GOVERNANCE_REPO`); подставьте значение своей установки.
 
-
 ## Ключевые файлы
 
 | Тема | Файл |
@@ -25,6 +24,7 @@ description: "Операционный файл памяти IWE"
 | FPF (навигация, принципы) | `memory/fpf-reference.md` |
 | Правила по типам репо | `memory/repo-type-rules.md` |
 | Чеклисты | `memory/checklists.md` |
+| Создатель карты заинтересованных лиц — поручение помощнику и форма результата | [Карта заинтересованных лиц](reference/stakeholder-map.md) |
 | SOTA-практики (18 шт.) | `memory/sota-reference.md` |
 | Протокол Open (WP Gate, Ритуал) | `memory/protocol-open.md` |
 | Протокол Close (маршрутизация, Quick Close) | `memory/protocol-close.md` |
@@ -45,6 +45,9 @@ description: "Операционный файл памяти IWE"
 | Шаблонизатор | `FMT-exocortex-template/setup.sh` |
 | Личная онтология | `{{GOVERNANCE_REPO}}/ontology.md` |
 | Программа обучения | `DS-principles-curriculum/` |
+| Сессии агентов (если заведён) | `MC-sessions/` |
+| Личные данные: персона, дело жизни, мастерство (если заведён) | `PD-persona/` |
+| Личные данные: питание, измерения, здоровье (если заведён) | `PD-metrics/` |
 
 ## Pack-репо
 
@@ -79,6 +82,8 @@ description: "Операционный файл памяти IWE"
 | Стратегия | `{{GOVERNANCE_REPO}}/docs/Strategy.md` |
 | Реестр всех РП (WP-1…WP-85+) | `{{GOVERNANCE_REPO}}/docs/WP-REGISTRY.md` |
 | WeekPlan | `{{GOVERNANCE_REPO}}/current/` |
+| Личная карта маршрутизации (ключевые места, что куда класть, свои источники, области) | `{{GOVERNANCE_REPO}}/docs/Routing-Map.md` |
+| Отложенное с условием возврата | `{{GOVERNANCE_REPO}}/docs/Backlog.md` |
 
 ## GitHub-организации (НЕ путать!)
 
