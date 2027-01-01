@@ -2,7 +2,6 @@
 Этот шаблон подставляется автоматически при открытии Pull Request.
 Разработчик T4+ заполняет его, проходя конвейер. Ревьюер (ведущий разработчик / пилот)
 видит статус всех 6 станций до того, как откроет код.
-Подробно про конвейер: docs/developer/README.md
 
 First-time / external contributor? This template assumes IWE's internal
 WP-Gate pipeline — you don't need to fill it out. Delete everything below
@@ -22,6 +21,14 @@ Guidelines § For external contributors. That's the actual bar for your PR.
 - **Capture (знание):** <!-- какое различение / заметка памяти / правка Pack зафиксированы и где -->
 
 > Без зафиксированного знания задача считается **незакрытой**. Только код = PR не принимается.
+
+## Файлы с авторским источником
+
+Файлы из `.github/author-sourced-paths.txt` доставляются из авторского репозитория (`template-sync.sh`). Массовая правка таких файлов в шаблоне (перевод, форматирование, линт) расходится с источником и считается как `repair` (инцидент PR #1424). Если PR их меняет — правка сделана в источнике, и в описании PR стоит строка:
+
+`Author-Source: <репо>#<номер PR>` или `Author-Source: <sha>` или `Author-Source: pending #<issue>`
+
+- [ ] PR не меняет файлы с авторским источником / источник изменён и указан выше
 
 ## Станции конвейера
 

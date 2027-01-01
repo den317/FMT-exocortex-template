@@ -111,13 +111,16 @@ out=""; body=""; url=""
 while [ $# -gt 0 ]; do
     case "$1" in
         -o) out="$2"; shift 2 ;;
-        -d) body="$2"; shift 2 ;;
+        -d) case "$2" in \{*) body="$2" ;; esac; shift 2 ;;
+        --data-urlencode) case "$2" in text=*) text="${2#text=}" ;; esac; shift 2 ;;
         -w|-X|-H|-m) shift 2 ;;
         http*) url="$1"; shift ;;
         *) shift ;;
     esac
 done
 printf '%s\n' "$url" > "$CURL_LOG_DIR/call-$$.url"
+# iwe-notify sends the text url-encoded, not as a JSON body: record it the same way.
+[ -n "$body" ] || body=$(printf '%s' "$text" | "$REAL_PYTHON3" -c 'import json, sys; print(json.dumps({"text": sys.stdin.read()}, ensure_ascii=False))')
 printf '%s' "$body" > "$CURL_LOG_DIR/call-$$.json"
 if [ -n "$out" ]; then
     printf '{"ok":true}' > "$out"
@@ -372,6 +375,13 @@ run_pipeline probe "$B/ws" "$B/ws/FMT-exocortex-template/scripts/day-open-pipeli
 rc=$?
 expect_scaffold_in_governance "B" "$B/ws" DS-strategy "$B/out.txt" "$rc"
 expect_template_untouched "B" "$B/ws" "$B/before.txt"
+# Finding Н6 (0.43.2 rc.1, macOS): with no logs/ folder the background snapshot refresh printed
+# "No such file or directory" for its own log file every morning.
+if has "$B/out.txt" "personal-guide-update.log: No such file" || [ ! -d "$B/ws/DS-strategy/logs" ]; then
+    bad "B: утренняя программа не создала папку logs/ или жалуется на personal-guide-update.log"
+else
+    ok "B: нет папки logs/ в свежем governance - журнал обновления снимка не даёт ошибки"
+fi
 if [ -e "$B/stale-runner-was-executed" ]; then
     bad "B: выполнена копия скрипта из governance-репозитория, а не из шаблона"
 else
@@ -562,6 +572,25 @@ if [ -f "$H/ws/DS-strategy/logs/personal-guide-update.log" ] \
     ok "H: журнал personal-guide-update.log появился в DS-strategy/logs, без ошибки записи"
 else
     bad "H: журнал personal-guide-update.log не в DS-strategy/logs: $(grep -F 'personal-guide-update.log' "$H/call2.txt" | head -1)"
+fi
+# A PENDING comment must not contain '>': the fill step and this test cut such comments with <!-- PENDING[^>]*-->.
+# Finding Н7 (0.43.2 rc.1, macOS): the draft plan of a new user carried the author's own line
+# "Mandatory check: WP-7", and its budget hint did not name the form the commit check accepts.
+if [ -f "$draft" ] && ! grep -qF 'WP-7' "$draft" && ! grep -qF 'Mandatory check' "$draft"; then
+    ok "H: в черновике плана дня нового пользователя нет авторской строки про WP-7 и Mandatory check"
+else
+    bad "H: в черновике плана дня осталась авторская строка (WP-7 или Mandatory check)"
+fi
+if [ -f "$draft" ] && grep -qF 'проверка коммита ищет «~Nч РП», где N - число' "$draft"; then
+    ok "H: подсказка бюджета называет вид строки, который принимает проверка коммита"
+else
+    bad "H: подсказка бюджета не называет принимаемый вид строки"
+fi
+# The fill step and case J cut a PENDING comment with <!-- PENDING[^>]*-->: the whole budget hint must match it.
+if [ -f "$draft" ] && grep -o '<!-- PENDING: budget.*' "$draft" | grep -qE '^<!-- PENDING[^>]*-->$'; then
+    ok "H: подсказка бюджета - один комментарий без знака «>» внутри"
+else
+    bad "H: в подсказке бюджета есть знак «>», шаг заполнения вырежет её не целиком"
 fi
 expect_template_untouched "H" "$H/ws" "$H/before.txt"
 

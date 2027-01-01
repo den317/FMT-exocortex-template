@@ -233,11 +233,50 @@ for m in $(memory_files); do
   echo "MEMORY.md: $LINES lines (flag if >200). ${BLEED_HOT:-memory-bleed.sh: нет данных}"
 done
 
+# secrets_vault_enabled from params.yaml: on | off | invalid (missing key = off).
+iwe_param_secrets_vault() {
+  local v
+  v=$(sed -nE 's/^secrets_vault_enabled[[:space:]]*:[[:space:]]*([^#]*).*$/\1/p' "${IWE_ROOT}/params.yaml" 2>/dev/null | head -1 | tr -d "\"' \t\r" | tr '[:upper:]' '[:lower:]')
+  case "$v" in
+    ''|false|no|off) echo off ;;
+    true|yes|on) echo on ;;
+    *) echo invalid ;;
+  esac
+}
+
 echo "--- 7. WAKATIME ---"
+# The consumer's HTTP 403 answer in store mode: the stored key is a plugin-only key.
+# Its own hint (WAKATIME_OAUTH_TOKEN in the environment) does not reach a consumer
+# started by the store, so say what to store instead (live check on a Mac, 13.12).
+wakatime_store_hint() {
+  case "$1" in
+    *"HTTP 403"*) echo "(WakaTime accepts the stored key only as an editor plugin key, so past days are missing: store the key from the file a direct run of scripts/wakatime-day-total.py reads, or WAKATIME_OAUTH_TOKEN under its own name and allow wakatime-day-total with it; see bash scripts/iwe-secret.sh help)" ;;
+  esac
+}
+
 # Summaries endpoint, not `wakatime-cli --today` (issues #859, #1414):
 # scripts/wakatime-day-total.py prints seconds, or a reason in parentheses.
 if ! WAKA_PY=$(bash "$SCRIPT_DIR/lib/find-python3.sh" --stdlib-only); then
   echo "(python3 not found — use Neon fallback: domain_event coding_time)"
+# WP-529 F290 stage 2: with the secrets store on, the key comes only from the store;
+# a store failure does not fall back to the open file. iwe-secret.sh prints its own
+# errors on stderr only, so a non-empty stdout is the consumer's answer (seconds or
+# a reason in parentheses) and is shown as is, whatever its exit code.
+elif [ "$(iwe_param_secrets_vault)" != off ]; then
+  if [ "$(iwe_param_secrets_vault)" = invalid ]; then
+    echo "(WakaTime: secrets_vault_enabled in params.yaml is neither true nor false; the open file is not read)"
+  else
+    WAKA_OUT=$(bash "$SCRIPT_DIR/iwe-secret.sh" run wakatime-day-total "$CLOSE_DATE")
+    WAKA_RC=$?
+    if [ -z "$WAKA_OUT" ]; then
+      echo "(WakaTime: the secrets store did not issue the key (code $WAKA_RC), see iwe-secret.sh doctor; the open file is not read)"
+    elif [ "$WAKA_RC" -eq 0 ] && printf '%s' "$WAKA_OUT" | grep -qE '^[0-9]+$'; then
+      awk -v s="$WAKA_OUT" 'BEGIN { printf "%.2f h (WakaTime summaries, key from the secrets store)\n", s / 3600 }'
+    else
+      echo "$WAKA_OUT"
+      wakatime_store_hint "$WAKA_OUT"
+    fi
+  fi
 elif WAKA_OUT=$("$WAKA_PY" "$SCRIPT_DIR/wakatime-day-total.py" "$CLOSE_DATE"); then
   awk -v s="$WAKA_OUT" 'BEGIN { printf "%.2f h (WakaTime summaries)\n", s / 3600 }'
 else
@@ -245,10 +284,14 @@ else
 fi
 
 echo "--- 8. PEER SESSIONS TODAY ---"
-if [ -f "$GOV/sessions/00-index.md" ]; then
-  grep "$CLOSE_DATE" "$GOV/sessions/00-index.md" || echo "(none on $CLOSE_DATE)"
+# #1773: the sessions root (MC-sessions when present), not only $GOV/sessions.
+# shellcheck source=lib/common.sh
+. "$SCRIPT_DIR/lib/common.sh"
+SESSIONS_INDEX="$(iwe_sessions_dir "$GOV" 2>/dev/null || printf '%s' "$GOV/sessions")/00-index.md"
+if [ -f "$SESSIONS_INDEX" ]; then
+  grep "$CLOSE_DATE" "$SESSIONS_INDEX" || echo "(none on $CLOSE_DATE)"
 else
-  echo "(no sessions index)"
+  echo "(no sessions index: $SESSIONS_INDEX)"
 fi
 
 echo "--- 9. DAYPLANS IN current/ (to archive) ---"

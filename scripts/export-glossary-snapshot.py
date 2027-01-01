@@ -9,8 +9,7 @@ name_en_publishable_rules_version). Скрипт не ходит в базу и 
 снимок — файл не пишется. Английское имя, равное коду или похожее на код,
 в снимок не берётся и считается среди отсеянных; из-за такой строки файл пишется.
 
-Пока боевой снимок не зафиксирован коммитом, translate.py читает
-translation/glossary-v0.1.csv.
+translate.py и delivery_checks.py читают снимок через scripts/glossary_source.py (WP-617 Ф3).
 """
 
 from __future__ import annotations
@@ -54,9 +53,12 @@ def load_allowlist(path: Path) -> dict:
         raise SnapshotError(f"белый список не объект: {path}")
     if data.get("schema") != "glossary-snapshot-allowlist/1":
         raise SnapshotError(f"неизвестная схема белого списка: {data.get('schema')}")
-    for key in ("levels", "pack_domains", "foundation", "canary_codes"):
+    for key in ("levels", "pack_domains", "excluded_kinds", "foundation", "canary_codes"):
         if key not in data:
             raise SnapshotError(f"в белом списке нет поля {key}")
+    kinds = data["excluded_kinds"]
+    if not isinstance(kinds, list) or not all(isinstance(kind, str) and kind.endswith(".") for kind in kinds):
+        raise SnapshotError("excluded_kinds: каждый вид — префикс кода с точкой на конце (DP.FM.)")
     if not data["canary_codes"]:
         raise SnapshotError("канарейка обязательна: пустой canary_codes")
     return data
@@ -123,12 +125,17 @@ def classify_row(row: dict, allowlist: dict) -> tuple[str, str]:
         return "exclude", "level"
     if not _domain_ok(row, allowlist):
         return "exclude", "domain"
+    if code.startswith(tuple(allowlist["excluded_kinds"])):
+        return "exclude", "kind"
     if row["name_en_publishable"] is not True:
         return "exclude", "not-publishable"
     if row["name_en_status_raw"] != PUBLISHABLE_STATUS:
         return "reject", "publishable-contradiction"
     name_error = english_name_error(row["name_en"], code)
-    if name_error in ("equals-code", "looks-like-code"):
+    # A sentence-long English name (pack distinctions and failure modes are often titled
+    # with a whole claim) is legitimate pack content but not a glossary term: drop the
+    # row and count it instead of aborting the whole snapshot.
+    if name_error in ("equals-code", "looks-like-code", "too-long"):
         return "exclude", name_error
     if name_error:
         return "reject", "english:" + name_error
@@ -233,17 +240,32 @@ def write_snapshot(included: list[dict], meta: dict, output_csv: Path) -> None:
         tmp_meta.replace(meta_path)
 
 
-def export_snapshot(payload: dict, allowlist: dict, allowlist_path: Path, output_csv: Path) -> dict:
-    included, excluded, as_of = build_rows(payload, allowlist)
+def input_digest(rows: list[dict]) -> str:
+    """Bind diagnostic decisions to this walk, including rows the public snapshot omits."""
+    encoded = json.dumps(rows, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def build_meta(payload: dict, included: list[dict], excluded: Counter, as_of: str, allowlist_path: Path) -> dict:
     meta = {
         "as_of": as_of,
         "allowlist_sha256": _sha256(allowlist_path),
         "excluded": dict(sorted(excluded.items())),
         "included": len(included),
         "input_rows": len(payload["rows"]),
+        "input_sha256": input_digest(payload["rows"]),
         "rules_version": included[0]["rules_version"],
         "schema": SCHEMA,
     }
+    if isinstance(payload.get("graph_stats"), dict):
+        # Graph counters at walk time — information for the reviewer, not a gate (WP-617 Ф4).
+        meta["graph_stats"] = dict(sorted(payload["graph_stats"].items()))
+    return meta
+
+
+def export_snapshot(payload: dict, allowlist: dict, allowlist_path: Path, output_csv: Path) -> dict:
+    included, excluded, as_of = build_rows(payload, allowlist)
+    meta = build_meta(payload, included, excluded, as_of, allowlist_path)
     write_snapshot(included, meta, output_csv)
     return meta
 

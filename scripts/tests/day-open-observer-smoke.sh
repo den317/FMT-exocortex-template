@@ -83,10 +83,13 @@ fi
 body=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        -d) body="$2"; shift 2 ;;
+        -d) case "$2" in \{*) body="$2" ;; esac; shift 2 ;;
+        --data-urlencode) case "$2" in text=*) text="${2#text=}" ;; esac; shift 2 ;;
         *) shift ;;
     esac
 done
+# iwe-notify sends the text url-encoded, not as a JSON body: record it the same way.
+[ -n "$body" ] || body=$(printf '%s' "$text" | python3 -c 'import json, sys; print(json.dumps({"text": sys.stdin.read()}, ensure_ascii=False))')
 printf '%s\n' "$body" >> "$CURL_LOG"
 printf '{"ok":true}'
 EOF
@@ -112,6 +115,7 @@ TPL="$TMP/template"
 mkdir -p "$TPL/roles/strategist" "$TPL/roles/synchronizer/scripts"
 ln -s "$ROOT/roles/strategist/prompts" "$TPL/roles/strategist/prompts"
 cp "$ROOT/roles/synchronizer/scripts/notify.sh" "$TPL/roles/synchronizer/scripts/notify.sh"
+mkdir -p "$TPL/scripts" && cp "$ROOT/scripts/iwe-notify" "$TPL/scripts/iwe-notify"
 ln -s "$ROOT/roles/synchronizer/scripts/templates" "$TPL/roles/synchronizer/scripts/templates"
 
 # --- a fresh case: workspace with a governance repo (a clone of a local bare origin),
@@ -196,6 +200,21 @@ check "1: пайплайн не вызывался" "0" "$(count_lines "$PIPE_LO
 check "1: попытка не записывалась" "0" "$(log_count 'RECORDED: day-open attempt')"
 check "1: сообщений нет" "0" "$(messages)"
 check "1: SKIP с причиной в журнале" "1" "$(log_count 'наблюдатель, пайплайн не запускаю')"
+
+# ---------------------------------------------------------------- 1b
+echo "== 1b: план уже перенесён закрытием дня в архив — тоже опубликован, тревоги нет"
+new_case
+publish_dayplan
+mkdir -p "$WS/DS-strategy/archive/day-plans"
+git -C "$WS/DS-strategy" -c core.hooksPath=/dev/null \
+    mv "current/DayPlan $TODAY.md" "archive/day-plans/DayPlan $TODAY.md"
+git -C "$WS/DS-strategy" -c user.name=fixture -c user.email=fixture@example.invalid \
+    -c core.hooksPath=/dev/null commit -q -m "fixture: day-close archives DayPlan $TODAY"
+git -C "$WS/DS-strategy" push -q origin main 2>/dev/null
+rc=$(run_strategist morning DAY_OPEN_OBSERVER_AFTER=00:00)
+check "1b: код выхода" "0" "$rc"
+check "1b: сообщений нет" "0" "$(messages)"
+check "1b: SKIP называет архив" "1" "$(log_count 'archive/day-plans/DayPlan')"
 
 # ---------------------------------------------------------------- 2
 echo "== 2: плана нет, окно владельца не прошло — defer (7), без сигнала"

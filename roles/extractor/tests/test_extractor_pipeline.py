@@ -15,6 +15,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 RUNNER = ROOT / "roles/extractor/scripts/extractor.sh"
 PREFILTER = ROOT / "roles/extractor/scripts/wp429-extractor-prefilters.py"
+SEED_SCRIPTS = ROOT / "seed/strategy/scripts"
+PUBLISH_GATE_SCRIPTS = ("ds-publish.sh", "lib/publish-gate.sh")
 spec = importlib.util.spec_from_file_location("prefilter", PREFILTER)
 prefilter = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(prefilter)
@@ -58,7 +60,7 @@ class ExtractorPipelineTests(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         return path
 
-    def published_repo(self, name, files):
+    def published_repo(self, name, files, *, with_gate=True):
         remote = self.base / (name + ".git")
         publisher = self.base / (name + "-publisher")
         canonical = self.workspace / name
@@ -66,7 +68,16 @@ class ExtractorPipelineTests(unittest.TestCase):
         self.run_command(["git", "clone", str(remote), str(publisher)])
         for path, content in files.items():
             self.write(publisher / path, content)
-        self.git(publisher, "add", "--", *files)
+        paths = list(files)
+        if name == "DS-fixture" and with_gate:
+            # The real publish gate, as seeded into every governance repo, so the
+            # extractor <-> publish_commit contract is exercised end to end.
+            for script in PUBLISH_GATE_SCRIPTS:
+                target = publisher / "scripts" / script
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(SEED_SCRIPTS / script, target)
+                paths.append(f"scripts/{script}")
+        self.git(publisher, "add", "--", *paths)
         self.git(publisher, "commit", "-m", "fixture")
         self.git(publisher, "push", "origin", "main")
         self.run_command(["git", "clone", str(remote), str(canonical)])
@@ -78,6 +89,7 @@ class ExtractorPipelineTests(unittest.TestCase):
         values = {
             "WORKSPACE": str(self.workspace),
             "IWE_WORKSPACE": str(self.workspace),
+            "IWE_ROOT": str(self.workspace),
             "IWE_GOVERNANCE_REPO": "DS-fixture",
             "IWE_GOVERNANCE_BRANCH": "main",
             "IWE_TEMPLATE": str(ROOT),
@@ -325,6 +337,58 @@ reports.mkdir()
         self.assertEqual(result.returncode, 1)
         self.assertIn("несовместим с --dangerously-skip-permissions", result.stderr)
 
+    # issue #1746: model of a background scenario from params.yaml.
+    def run_scenario_with_params(self, params, *, extra_flags="", claude=True):
+        args_file = self.base / "cli-args.txt"
+        cli = self.write(self.base / "bin/claude", f'#!/bin/sh\nprintf "%s\\n" "$@" > {shlex.quote(str(args_file))}\n')
+        cli.chmod(0o700)
+        params_file = self.write(self.base / "params.yaml", params)
+        result = self.shell('run_claude "git-diff-feed" ""', variables={
+            "AI_CLI": str(cli),
+            "CLAUDE_PATH": str(cli) if claude else "/nonexistent/claude",
+            "AI_CLI_PROMPT_FLAG": "-p",
+            "AI_CLI_EXTRA_FLAGS": extra_flags,
+            "EXTRACTOR_PARAMS_FILE": str(params_file),
+        }, check=False)
+        args = args_file.read_text().splitlines() if args_file.exists() else None
+        return result, args
+
+    def model_values(self, args):
+        return [args[i + 1] for i, arg in enumerate(args) if arg == "--model"]
+
+    def test_scenario_model_key_wins_over_role_key(self):
+        result, args = self.run_scenario_with_params(
+            "scheduler_model_extractor: claude-haiku-4-5\nscheduler_model_git_diff_feed: claude-sonnet-4-6\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.model_values(args), ["claude-sonnet-4-6"])
+
+    def test_role_model_key_applies_without_scenario_key(self):
+        result, args = self.run_scenario_with_params("scheduler_model_extractor: claude-haiku-4-5\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.model_values(args), ["claude-haiku-4-5"])
+
+    def test_no_model_key_keeps_cli_default(self):
+        result, args = self.run_scenario_with_params("calendar_source: none\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.model_values(args), [])
+
+    def test_explicit_model_flag_is_not_duplicated(self):
+        result, args = self.run_scenario_with_params(
+            "scheduler_model_extractor: claude-haiku-4-5\n", extra_flags="--model claude-opus-4-7")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.model_values(args), ["claude-opus-4-7"])
+
+    def test_empty_model_value_fails_before_cli(self):
+        result, args = self.run_scenario_with_params("scheduler_model_extractor:\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIsNone(args)
+        self.assertIn("scheduler_model_extractor задан пустым значением", result.stderr)
+
+    def test_non_claude_cli_gets_no_model(self):
+        result, args = self.run_scenario_with_params("scheduler_model_extractor: claude-haiku-4-5\n", claude=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.model_values(args), [])
+
     # issue #928 cold-review follow-up (WP-545 Phase 15): resolve_tool_path had no
     # direct test for its three-step fallback chain.
     def test_resolve_tool_path_finds_iwe_scripts_first(self):
@@ -434,12 +498,12 @@ reports.mkdir()
                 self.shell(command)
                 self.assertEqual(report.read_text(), first)
 
-    def inbox_fixture(self):
+    def inbox_fixture(self, *, with_gate=True):
         self.make_pack()
         governance, _, remote = self.published_repo("DS-fixture", {
             "inbox/fleeting-notes.md": "### Thought\nBody\n",
             "inbox/captures/pattern_helper.md": "helper must remain\n",
-        })
+        }, with_gate=with_gate)
         cli = self.write(self.base / "fake-cli", f"#!{sys.executable}\n" + '''from pathlib import Path
 import sys
 assert "inbox/fleeting-notes.md" in sys.argv[-1]
@@ -566,10 +630,52 @@ reports.mkdir()
         before = self.git(remote, "rev-parse", "main")
         result = self.run_inbox(cli, check=False)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("git push failed", result.stdout)
+        self.assertIn("publish failed for DS-fixture", result.stdout)
         self.assertNotIn("Completed process:", result.stdout)
         self.assertEqual(self.git(remote, "rev-parse", "main"), before)
         self.assertTrue(list((self.base / "runs").rglob("2026-09-12-inbox-check.md")))
+        self.assertEqual(self.unpublished_commit_count(result), 1)
+
+    def preserved_worktree(self, result):
+        match = re.search(r"worktree preserved for review: (\S+)", result.stdout)
+        self.assertIsNotNone(match, result.stdout)
+        return Path(match.group(1))
+
+    def unpublished_commit_count(self, result):
+        worktree = self.preserved_worktree(result)
+        return int(self.git(worktree, "rev-list", "--count", "origin/main..HEAD"))
+
+    def test_missing_publish_gate_refuses_push_and_keeps_commit_local(self):
+        _, remote, cli = self.inbox_fixture(with_gate=False)
+        before = self.git(remote, "for-each-ref")
+        result = self.run_inbox(cli, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ERROR: publish-gate.sh not found for DS-fixture", result.stdout)
+        self.assertNotIn("Completed process:", result.stdout)
+        self.assertEqual(self.git(remote, "for-each-ref"), before)
+        self.assertEqual(self.unpublished_commit_count(result), 1)
+
+    def test_publish_gate_receives_exact_commit_and_governance_branch(self):
+        governance, remote, cli = self.inbox_fixture()
+        calls = self.base / "gate-calls"
+        # A substitute canonical gate: records the publish_commit contract and
+        # refuses, so the extractor's handling of a gate failure is visible too.
+        self.write(governance / "scripts/lib/publish-gate.sh", f"""
+is_ds_repo_by_origin() {{ return 0; }}
+push_branch() {{ echo push_branch >> {shlex.quote(str(calls))}; return 0; }}
+publish_commit() {{ printf '%s\\n' "$@" >> {shlex.quote(str(calls))}; return 1; }}
+""")
+        before = self.git(remote, "rev-parse", "main")
+        result = self.run_inbox(cli, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        committed = re.search(r"Committed DS-fixture \(([0-9a-f]{40})\)", result.stdout)
+        self.assertIsNotNone(committed, result.stdout)
+        args = calls.read_text().splitlines()
+        self.assertEqual(args[1], committed.group(1))
+        self.assertEqual(args[2], "normal")
+        self.assertEqual(args[4], "main")
+        self.assertNotIn("push_branch", args)
+        self.assertEqual(self.git(remote, "rev-parse", "main"), before)
 
     def test_cross_report_warning_contains_no_source_quote(self):
         self.make_pack()

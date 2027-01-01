@@ -1,5 +1,7 @@
 # Extensions (пользовательские расширения)
 
+[Стенд испытаний](test-stand/README.md) позволяет подготовить случаи, выпустить заключение и сверить прогноз с последующими наблюдениями.
+
 > Эта директория — ваше пространство. `update.sh` **никогда** не трогает ваши пользовательские файлы здесь: `*.after.md`, `*.before.md`, `*.checks.md`, `mcp-user.json`.
 >
 > Исключение — этот `README.md`: он обновляется как платформенный справочник (новые hook points, примеры). Пользовательский контент в нём не хранится.
@@ -126,6 +128,7 @@ fi
 | `verify_quick_close` | Quick Close | Верификация чеклиста Haiku (шаг 7) |
 | `telegram_notifications` | Все роли | Telegram уведомления от ролей |
 | `extensions_dir` | Все протоколы | Директория расширений (default: `extensions`) |
+| `pack_catalog_url` | Подписка на паки (/pack-subscribe) | Свой каталог паков других авторов (https-адрес или путь); список подписок скилл ведёт в `extensions/protocol-open.after.pack-subscriptions.md` |
 
 Подробности: [params.yaml](../params.yaml).
 

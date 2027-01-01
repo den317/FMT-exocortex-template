@@ -1,0 +1,293 @@
+name: Glossary Supplier (graph terms snapshot)
+
+# WP-617 Ф4: the supplier of translation terms. Once a day it walks the concept
+# graph, rebuilds translation/glossary-snapshot.csv and, when the terms changed,
+# opens (or refreshes) one merge request with the difference. The pilot merges it;
+# until then translation keeps using the previous snapshot.
+# Design: peer-session 2026-11-07-07-wp617-f4-snapshot-schedule (Claude + Kimi).
+#
+# - Only this workflow talks to the graph. translate-sync.yml never does
+#   (decision D'; enforced by scripts/tests/test_glossary_source.py).
+# - Not started by push: a merged snapshot must not trigger another walk.
+# - Failure (no key, gateway down, control code, completeness, canary, stuck
+#   cursor) = red run, nothing is written; GitHub mails the failure of a
+#   scheduled run. The log carries the reason code only — this repo is public.
+# - The merge request is opened with the canon-sync app token: a request opened
+#   with GITHUB_TOKEN does not start the required checks (release-receipt,
+#   changelog-entry). If the app lacks the pull-request permission the run goes
+#   red; fallback agreed with the pilot: a narrow repository key (07.11).
+
+on:
+  schedule:
+    # 00:17 MSK. Scheduled runs in this repo start 3-7 h late (validate-template
+    # on '0 2' started 08:29-09:09 UTC every day of 02-07.11), so an evening
+    # slot off the top of the hour keeps the request ready by the morning.
+    - cron: '17 21 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: glossary-supplier-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  BRANCH: glossary/snapshot-refresh
+  # A manual run on a review branch exercises the supplier without publishing or notifying.
+  PREVIEW: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  supply:
+    runs-on: ubuntu-latest
+    if: github.repository == 'TserenTserenov/FMT-exocortex-template'
+    defaults:
+      run:
+        # Explicit bash = -eo pipefail: a failed refresh piped into tee must turn the run red.
+        shell: bash
+    steps:
+      - name: App token (canon-sync)
+        id: app_token
+        if: env.PREVIEW == 'false'
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2
+        with:
+          app-id: ${{ vars.CANON_SYNC_APP_ID }}
+          private-key: ${{ secrets.CANON_SYNC_APP_KEY }}
+
+      - name: Checkout supplier
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ env.PREVIEW == 'true' && github.sha || 'main' }}
+          token: ${{ steps.app_token.outputs.token || github.token }}
+          persist-credentials: ${{ env.PREVIEW == 'false' }}
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install pyyaml
+
+      - name: Walk the concept graph
+        env:
+          GLOSSARY_EXPORTER_MACHINE_TOKEN: ${{ secrets.GLOSSARY_EXPORTER_MACHINE_TOKEN }}
+        run: |
+          # CLI diagnostics can contain names from a rejected graph row. Keep them off public logs.
+          umask 077
+          if ! python3 scripts/fetch-glossary-concepts.py --output "$RUNNER_TEMP/concepts.json" \
+            > "$RUNNER_TEMP/glossary-fetch.log" 2>&1; then
+            echo "::error::The glossary graph walk failed."
+            exit 1
+          fi
+
+      - name: Find the open merge request of the supplier
+        # Filtered by the head repository owner: a fork may have a branch of the same name (public repo, many forks).
+        id: open
+        if: env.PREVIEW == 'false'
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          PR=$(gh pr list --head "$BRANCH" --state open --json number,headRepositoryOwner \
+            --jq "[.[] | select(.headRepositoryOwner.login == \"$OWNER\")][0].number // empty")
+          echo "number=$PR" >> "$GITHUB_OUTPUT"
+
+      - name: Passport of the open merge request (conflicts the pilot already knows about)
+        # Only an open request counts as announced; a closed one leaves its branch behind, which tells nobody anything.
+        if: steps.open.outputs.number != ''
+        run: |
+          if git fetch --quiet origin "$BRANCH" 2>/dev/null; then
+            # No passport on the branch → nothing announced yet; refresh then compares with main.
+            git show "FETCH_HEAD:translation/glossary-snapshot.meta.json" > "$RUNNER_TEMP/announced-meta.json" \
+              || rm -f "$RUNNER_TEMP/announced-meta.json"
+          fi
+
+      - name: Rebuild the snapshot and the local glossary
+        id: refresh
+        run: |
+          python3 scripts/glossary_supplier.py refresh \
+            --input "$RUNNER_TEMP/concepts.json" \
+            --announced-meta "$RUNNER_TEMP/announced-meta.json" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --coverage-out "$RUNNER_TEMP/glossary-coverage.json" \
+            --body-out "$RUNNER_TEMP/pr-body.md" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Save public coverage decisions for this run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: glossary-coverage-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/glossary-coverage.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Verify a second refresh with an unchanged snapshot
+        if: env.PREVIEW == 'true'
+        run: |
+          # Preserve this run's expectations: the first refresh may have removed codes from the CSV.
+          python3 - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+          import yaml
+          path = Path("translation-manifest.yaml")
+          manifest = yaml.safe_load(path.read_text())
+          report = json.loads((Path(os.environ["RUNNER_TEMP"]) / "glossary-coverage.json").read_text())
+          manifest["glossary"]["expected_public_codes"] = [row["code"] for row in report["rows"]]
+          path.write_text(yaml.safe_dump(manifest, allow_unicode=True))
+          PYTHON
+          python3 scripts/glossary_supplier.py refresh \
+            --input "$RUNNER_TEMP/concepts.json" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --coverage-out "$RUNNER_TEMP/unchanged-coverage.json" \
+            --body-out "$RUNNER_TEMP/replay-body.md" | grep -Fx 'changed=false'
+          cmp "$RUNNER_TEMP/glossary-coverage.json" "$RUNNER_TEMP/unchanged-coverage.json"
+          echo 'Unchanged snapshot: refresh reported changed=false and reproduced the saved coverage file byte for byte.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Close an outdated merge request
+        # The graph is back to what main has: yesterday's request would apply a stale snapshot.
+        if: env.PREVIEW == 'false' && steps.refresh.outputs.changed == 'false' && steps.open.outputs.number != ''
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          PR: ${{ steps.open.outputs.number }}
+        run: |
+          gh pr close "$PR" --delete-branch --comment "Граф снова совпадает со снимком в main — запрос устарел, закрыт поставщиком."
+
+      - name: Commit the snapshot onto the supplier branch
+        if: env.PREVIEW == 'false' && steps.refresh.outputs.changed == 'true'
+        run: |
+          git config user.name "canon-sync[bot]"
+          git config user.email "canon-sync[bot]@users.noreply.github.com"
+          # The branch is rebuilt from main every run: yesterday's unmerged request is refreshed, not stacked.
+          git checkout -B "$BRANCH"
+          git add translation/glossary-snapshot.csv translation/glossary-snapshot.meta.json translation/glossary-local.csv
+          git commit -m "chore(glossary): refresh terms snapshot from the concept graph (WP-617 Ф4)" \
+            -m "Changelog-Tag: optional"
+
+      - name: Open the merge request when there is none
+        id: pr
+        if: env.PREVIEW == 'false' && steps.refresh.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          OPEN: ${{ steps.open.outputs.number }}
+        run: |
+          PR="$OPEN"
+          if [ -z "$PR" ]; then
+            # The number is needed for the changelog entry, so the request exists before the final push.
+            git push --force origin "$BRANCH"
+            URL=$(gh pr create --base main --head "$BRANCH" \
+              --title "Снимок терминов перевода из графа понятий" \
+              --body-file "$RUNNER_TEMP/pr-body.md")
+            PR="${URL##*/}"
+          fi
+          echo "number=$PR" >> "$GITHUB_OUTPUT"
+
+      - name: Changelog entry and delivery manifest
+        if: env.PREVIEW == 'false' && steps.refresh.outputs.changed == 'true'
+        env:
+          PR: ${{ steps.pr.outputs.number }}
+        run: |
+          python3 scripts/glossary_supplier.py changelog --pr "$PR"
+          # CHANGELOG.md is a delivered file: its checksum lives in update-manifest.json.
+          bash generate-manifest.sh
+          git add CHANGELOG.md update-manifest.json
+          git commit -m "docs(changelog): glossary snapshot refresh (#$PR)" -m "Changelog-Tag: optional"
+
+      - name: Publish the branch when its content differs
+        # An identical tree is not pushed: every push restarts the checks of the open request and
+        # dismisses a stale approval, and the job runs daily.
+        if: env.PREVIEW == 'false' && steps.refresh.outputs.changed == 'true'
+        run: |
+          if git fetch --quiet origin "$BRANCH" 2>/dev/null \
+            && [ "$(git rev-parse 'HEAD^{tree}')" = "$(git rev-parse 'FETCH_HEAD^{tree}')" ]; then
+            echo "Ветка уже содержит тот же результат: пуш не нужен."
+          else
+            git push --force origin "$BRANCH"
+          fi
+
+      - name: Description of the merge request
+        if: env.PREVIEW == 'false' && steps.refresh.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          PR: ${{ steps.pr.outputs.number }}
+        run: gh pr edit "$PR" --body-file "$RUNNER_TEMP/pr-body.md"
+
+      - name: Conflict label
+        # Cosmetic: the label needs the app's issues permission, which the conflict path has not exercised yet.
+        # The conflict itself is already in the request body, so a failure here must not turn the run red.
+        if: env.PREVIEW == 'false' && steps.refresh.outputs.changed == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          PR: ${{ steps.pr.outputs.number }}
+          CONFLICTS: ${{ steps.refresh.outputs.conflicts }}
+        run: |
+          gh label create glossary-conflict --description "Graph and local glossary disagree on an English name" --color D93F0B 2>/dev/null || true
+          if [ "$CONFLICTS" != "0" ]; then
+            gh pr edit "$PR" --add-label glossary-conflict
+          else
+            gh pr edit "$PR" --remove-label glossary-conflict 2>/dev/null || true
+          fi
+
+      - name: Open or update an issue for a failed run
+        # WP-617 Ф4: the GitHub mail for a failed scheduled run does not reach
+        # the pilot (checked 12.11). An issue assigned to the pilot (repository
+        # variable PILOT_GITHUB_LOGIN — this is a public template, no login is
+        # hardcoded; off until the variable is set, same fail-open convention
+        # as PILOT_NOTICE_ENDPOINT below) is a second, independent channel:
+        # GitHub notifies the assignee on creation, no bot endpoint needed.
+        # Honest caveat (peer-session 2026-11-16, Claude+Kimi+Codex): delivery
+        # is not proven — it depends on the pilot's own GitHub notification
+        # settings, and this channel has never been exercised by a real failure yet.
+        # Dedup is by exact run id in the title (not a substring match, which could
+        # confuse "run 123" with "run 1234"): a retry of the same run comments on
+        # the same issue instead of opening a duplicate; a new run opens a new issue
+        # even if an older one from a different run is still open.
+        if: failure() && env.PREVIEW == 'false'
+        # The canon-sync App's issues permission is unexercised elsewhere in this
+        # file too (see "Conflict label" above) — continue-on-error keeps a
+        # permission gap from being the one thing that aborts a step whose whole
+        # job is already red anyway.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ASSIGNEE: ${{ vars.PILOT_GITHUB_LOGIN }}
+        run: |
+          gh label create glossary-supplier-failed --description "Scheduled glossary-supplier run failed" --color B60205 2>/dev/null || true
+          KEY="(run $RUN_ID)"
+          # gh's own --jq cannot bind variables (--arg is rejected: "unknown arguments"), so the
+          # filter runs in standalone jq. $key below is a jq variable, not a shell expansion.
+          # shellcheck disable=SC2016
+          EXISTING=$(gh issue list --label glossary-supplier-failed --state open --limit 200 --json number,title \
+            | jq -r --arg key "$KEY" '[.[] | select(.title | endswith($key))][0].number // empty')
+          if [ -z "$EXISTING" ]; then
+            ASSIGN_ARGS=()
+            [ -n "$ASSIGNEE" ] && ASSIGN_ARGS=(--assignee "$ASSIGNEE")
+            gh issue create --label glossary-supplier-failed "${ASSIGN_ARGS[@]}" \
+              --title "Glossary supplier failed $KEY" \
+              --body "Прогон упал: $RUN_URL (коммит ${SHA:0:7}, попытка $RUN_ATTEMPT). Старый снимок остаётся в силе. Если видишь это сообщение — закрой issue, когда разберёшься: следующий сбой этого же запуска допишется сюда комментарием, а новый запуск заведёт отдельный issue."
+          else
+            gh issue comment "$EXISTING" --body "Повторный сбой того же запуска (попытка $RUN_ATTEMPT), коммит ${SHA:0:7}: $RUN_URL"
+          fi
+
+      - name: Notice to the pilot channel (optional, fail-open)
+        # Same channel as release-watchdog.yml: off until PILOT_NOTICE_ENDPOINT is set.
+        # A conflict is announced once: when the list differs from the one in the open request (or main).
+        if: always() && env.PREVIEW == 'false' && vars.PILOT_NOTICE_ENDPOINT != '' && (failure() || steps.refresh.outputs.announce == 'true')
+        continue-on-error: true
+        env:
+          ENDPOINT: ${{ vars.PILOT_NOTICE_ENDPOINT }}
+          WEBHOOK_SECRET: ${{ secrets.TEMPLATE_WEBHOOK_SECRET }}
+          JOB_STATUS: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          KIND=glossary-conflict
+          [ "$JOB_STATUS" = "success" ] || KIND=glossary-supplier-failed
+          curl -sS --max-time 10 -X POST "$ENDPOINT" \
+            -H "Content-Type: application/json" \
+            -H "X-Webhook-Secret: $WEBHOOK_SECRET" \
+            -d "{\"recipient\":\"pilot\",\"kind\":\"$KIND\",\"run\":\"$RUN_URL\"}"

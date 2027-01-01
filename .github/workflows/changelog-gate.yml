@@ -5,11 +5,13 @@ name: Changelog Gate
 # накопилось 28 коммитов при одной записи, а 20.09 релиз молча пропустился.
 # Этот workflow требует, чтобы PR в main добавлял в [Unreleased] пункт со
 # ссылкой на номер PR (логика и сценарии - scripts/check-changelog-entry.sh
-# и setup/test-check-changelog-entry.sh).
+# и scripts/tests/test-check-changelog-entry.sh).
 #
 # Исключения:
-#   - PR из веток release/* (недельный релиз переносит записи из
-#     [Unreleased] в версию, новой записи в нём быть не должно);
+#   - PR из веток release/* (ветка выпуска переносит записи из
+#     [Unreleased] в версию, новой записи в нём быть не должно); для них
+#     вместо этого работает задача release-merge-back (WP-529 Ф268): раздел
+#     версии после слияния должен совпасть с вышедшим;
 #   - метка no-changelog, поставленная участником из NO_CHANGELOG_ALLOWED.
 #     Ограничение: все агенты пилота работают под его учёткой, поэтому
 #     allowlist отсекает только посторонних актёров (боты, чужие аккаунты),
@@ -72,3 +74,35 @@ jobs:
       - name: Require a CHANGELOG entry
         if: steps.release.outputs.skip == 'false' && steps.label.outputs.exempt == 'false'
         run: bash scripts/check-changelog-entry.sh "$BASE_SHA" "$HEAD_SHA" "$PR_NUMBER"
+
+      # WP-529 Phase 252: an entry is handed over to the Release Lead only with
+      # its four fields (goal, result code, how to check, how to roll back).
+      # Only entries added by this PR are checked; older entries get their
+      # fields on the release branch before the first rc tag.
+      - name: Require handoff fields in new entries
+        if: steps.release.outputs.skip == 'false' && steps.label.outputs.exempt == 'false'
+        run: python3 scripts/check-changelog-fields.py --ref "$HEAD_SHA" --only-added "$BASE_SHA"
+
+  # WP-529 Ф268: the release PR release/vX.Y.Z -> main is merged after the release. Git merges
+  # it cleanly even when entries added to main after the cut slide under "## [X.Y.Z]" (the
+  # version header sits right under [Unreleased] on the branch) — they would silently leave
+  # [Unreleased] and the next release. This job checks the merge result GitHub tests for the PR:
+  # the version section must equal the released one (tag vX.Y.Z, or the last rc before it).
+  release-merge-back:
+    runs-on: ubuntu-latest
+    if: github.repository == 'TserenTserenov/FMT-exocortex-template' && startsWith(github.event.pull_request.head.ref, 'release/v')
+    env:
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0  # tags: the released section is read at vX.Y.Z or the last rc
+
+      - name: Check the released section survives the merge
+        run: |
+          VERSION="${HEAD_REF#release/v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Ветка $HEAD_REF — не ветка выпуска vX.Y.Z, проверка не применяется."
+            exit 0
+          fi
+          python3 scripts/check-release-merge-back.py --version "$VERSION" --ref HEAD

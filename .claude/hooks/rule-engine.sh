@@ -96,9 +96,11 @@ emit_verdict() {
 # Parse YAML via python (bash has no stdlib yaml)
 load_rules_for_event() {
     local event="$1"
-    if [ ! -f "$REGISTRY" ]; then
-        echo "[]"
-        return
+    # A missing or unreadable registry is a failure, not "no rules": an empty list here
+    # silently disabled every registry-driven check (WP-544, 04.11).
+    if [ ! -r "$REGISTRY" ]; then
+        printf 'rule-engine: rules registry not found: %s\n' "$REGISTRY" >&2
+        return 1
     fi
     # WP-529 (continuation, 19.08): resolved here, inside the existing REGISTRY
     # existence check — same lazy-placement rationale as the other sites in
@@ -107,8 +109,8 @@ load_rules_for_event() {
     # bare `python3` from PATH.
     local _resolved_python3
     _resolved_python3=$("${IWE_SCRIPTS:-$HOME/IWE/scripts}/lib/find-python3.sh" 2>/dev/null) || _resolved_python3=""
-    [ -n "$_resolved_python3" ] || { echo "[]"; return; }
-    _LRE_EVENT="$event" _LRE_REG="$REGISTRY" "$_resolved_python3" - << 'PYEOF' 2>/dev/null || echo "[]"
+    [ -n "$_resolved_python3" ] || { printf 'rule-engine: python3 not found, cannot read %s\n' "$REGISTRY" >&2; return 1; }
+    _LRE_EVENT="$event" _LRE_REG="$REGISTRY" "$_resolved_python3" - << 'PYEOF' || { printf 'rule-engine: cannot parse rules registry %s (python3/yaml)\n' "$REGISTRY" >&2; return 1; }
 import yaml, json, os
 with open(os.environ['_LRE_REG']) as f:
     reg = yaml.safe_load(f)
@@ -240,7 +242,14 @@ _check_orz_filled() {
     today=$(date +%Y-%m-%d)
     month=$(date +%Y-%m)
     repo_dir="${RULE_REPO_DIR:-$HOME/IWE/${IWE_GOVERNANCE_REPO:-DS-strategy}}"
-    sessions_dir="${repo_dir}/sessions/${month}"
+    # #1773: MC-sessions next to the governance repo when present, as iwe_sessions_dir does.
+    if [ -n "${IWE_SESSIONS_ROOT:-}" ] && [ -d "$IWE_SESSIONS_ROOT" ]; then
+        sessions_dir="${IWE_SESSIONS_ROOT}/${month}"
+    elif [ -d "$(dirname "$repo_dir")/MC-sessions" ]; then
+        sessions_dir="$(dirname "$repo_dir")/MC-sessions/${month}"
+    else
+        sessions_dir="${repo_dir}/sessions/${month}"
+    fi
     orz_file=$(find "$sessions_dir" -maxdepth 1 -type f -name "${today}-*.md" 2>/dev/null | head -1)
     if [ -z "$orz_file" ]; then
         printf '{"check":"orz_filled","result":"warn","detail":"no ORZ session file found for %s in %s"}\n' "$today" "$sessions_dir"
@@ -1335,7 +1344,10 @@ dispatch_event() {
     local event="${RULE_EVENT:?error: RULE_EVENT required}"
 
     local matches
-    matches=$(load_rules_for_event "$event")
+    if ! matches=$(load_rules_for_event "$event"); then
+        emit_verdict "block" "none" "rules registry unavailable: $REGISTRY — registry-driven checks cannot run"
+        return 1
+    fi
 
     local count
     count=$(echo "$matches" | python3 -c 'import sys,json; print(len(json.loads(sys.stdin.read() or "[]")))')
@@ -1605,7 +1617,7 @@ for r in reg.get('rules', []):
         # AR.111 Secret In Chat
         run_test 29 "PostgreSQL URL с паролем в чате → block" "block" \
             RULE_EVENT="secret_in_chat_detected" \
-            RULE_CONTEXT='{"user_message":"postgresql://user:supersecretpass123@ep-xyz.neon.tech/db","tool_input":""}'
+            RULE_CONTEXT='{"user_message":"postgresql:''//user:supersecretpass123@ep-xyz.neon.tech/db","tool_input":""}'
         run_test 30 "обычное сообщение → ok (no secret)" "ok" \
             RULE_EVENT="secret_in_chat_detected" \
             RULE_CONTEXT='{"user_message":"запусти psql и покажи таблицы","tool_input":""}'
