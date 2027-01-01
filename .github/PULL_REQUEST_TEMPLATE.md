@@ -2,7 +2,6 @@
 Этот шаблон подставляется автоматически при открытии Pull Request.
 Разработчик T4+ заполняет его, проходя конвейер. Ревьюер (ведущий разработчик / пилот)
 видит статус всех 6 станций до того, как откроет код.
-Подробно про конвейер: docs/developer/README.md
 
 First-time / external contributor? This template assumes IWE's internal
 WP-Gate pipeline — you don't need to fill it out. Delete everything below

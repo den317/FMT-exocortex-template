@@ -583,6 +583,14 @@ fi
 # build-runtime.sh in $WORKSPACE_DIR/.iwe-runtime/.
 ENV_FILE="$WORKSPACE_DIR/.exocortex.env"
 IWE_RUNTIME_PATH="$WORKSPACE_DIR/.iwe-runtime"
+# BEGIN-TESTABLE: update-channel-identity
+# Strip only ONE trailing CR at a data-read boundary (native Windows Python
+# prints CRLF). Embedded CR is never stripped and stays rejected by the
+# repository/branch validators below.
+strip_trailing_cr() {
+    local value="$1"
+    printf '%s' "${value%$'\r'}"
+}
 # Preserve the distribution channel across repeated setup runs. The template
 # origin is the default source; an existing explicit channel must agree with it
 # so setup cannot silently switch the updater to another repository.
@@ -592,6 +600,8 @@ if [ -f "$ENV_FILE" ]; then
     [ -n "$UPDATE_REPO" ] || UPDATE_REPO=$(grep -E '^IWE_UPDATE_REPO=' "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'")
     [ -n "$UPDATE_BRANCH" ] || UPDATE_BRANCH=$(grep -E '^IWE_UPDATE_BRANCH=' "$ENV_FILE" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '"' | tr -d "'")
 fi
+UPDATE_REPO=$(strip_trailing_cr "$UPDATE_REPO")
+UPDATE_BRANCH=$(strip_trailing_cr "$UPDATE_BRANCH")
 ORIGIN_URL=$(git -C "$TEMPLATE_DIR" remote get-url origin 2>/dev/null || true)
 ORIGIN_REPO=$(printf '%s' "$ORIGIN_URL" | sed -E -e 's#^git@github.com:##' -e 's#^https://github.com/##' -e 's#\.git$##')
 if ! printf '%s' "$ORIGIN_REPO" | grep -qE '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'; then
@@ -603,6 +613,8 @@ if [ -f "$TEMPLATE_DIR/update-manifest.json" ] && command -v python3 >/dev/null 
     IFS='|' read -r MANIFEST_UPDATE_REPO MANIFEST_UPDATE_BRANCH < <(
         python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print("{}|{}".format(m.get("source_repo", ""), m.get("source_branch", "")))' "$TEMPLATE_DIR/update-manifest.json"
     )
+    MANIFEST_UPDATE_REPO=$(strip_trailing_cr "$MANIFEST_UPDATE_REPO")
+    MANIFEST_UPDATE_BRANCH=$(strip_trailing_cr "$MANIFEST_UPDATE_BRANCH")
 fi
 EXPECTED_UPDATE_REPO="${MANIFEST_UPDATE_REPO:-$ORIGIN_REPO}"
 EXPECTED_UPDATE_BRANCH="${MANIFEST_UPDATE_BRANCH:-main}"
@@ -622,6 +634,7 @@ if [ -n "$UPDATE_REPO" ] && ! printf '%s' "$UPDATE_REPO" | grep -qE '^[A-Za-z0-9
     exit 1
 fi
 case "$UPDATE_BRANCH" in ""|/*|*..*|*//*|*\\*|*[!A-Za-z0-9._/-]*) echo "ERROR: invalid update channel branch: $UPDATE_BRANCH" >&2; exit 1 ;; esac
+# END-TESTABLE: update-channel-identity
 
 # issue #805: build-runtime.sh --dry-run has no fresh-checkout exception —
 # it always requires a readable .exocortex.env, which on a genuinely first
@@ -1822,9 +1835,6 @@ else
         echo "  - Morning at $TIMEZONE_DESC: strategy (Mon) / day-plan (Tue-Sun)"
         echo "  - Sunday night: week review"
     fi
-    echo ""
-    echo "Developer onboarding (T4+) — single entry point:"
-    echo "  cat docs/developer/README.md"
     echo ""
     echo "Update from upstream:"
     echo "  cd $TEMPLATE_DIR && bash update.sh"

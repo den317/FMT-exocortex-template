@@ -1067,7 +1067,7 @@
     },
     {
       "path": ".github/workflows/notify-security.yml",
-      "sha256": "3b134b261b41972227929a4e63392864002224ddc4f8efb25193932de2e327da"
+      "sha256": "befe8fc3813e78a85f9ce8ead03b57eb73b3c99eea365e279fa61851952d3179"
     },
     {
       "path": ".github/workflows/notify-update.yml",
@@ -3811,7 +3811,7 @@
     },
     {
       "path": "setup.sh",
-      "sha256": "f0521fdbf1f2756c42bf99ef83f9b06c3ef36cfc72ff94ff709bf4c5eda462d4"
+      "sha256": "977db038daeedfa1bcca35f0938248cc561e506e38bd50fa58f68e45bd05b1e7"
     },
     {
       "path": "setup/build-runtime.sh",
@@ -4083,6 +4083,7 @@
     "scripts/tests/test_extractor_feed_quiet_on_empty.sh",
     "scripts/tests/test_extractor_notify_repeat.sh",
     "scripts/tests/test_fetch_glossary_concepts.py",
+    "scripts/tests/test_fork_notify_guards.py",
     "scripts/tests/test_generate_manifest_deprecated_excluded.sh",
     "scripts/tests/test_glossary_run_coverage.py",
     "scripts/tests/test_glossary_source.py",
@@ -4312,6 +4313,7 @@
     "scripts/tests/test_session_guard_open_log_path.sh",
     "scripts/tests/test_session_guard_unknown_flag.sh",
     "scripts/tests/test_setup_runtime_isolation.sh",
+    "scripts/tests/test_setup_update_channel_crlf.sh",
     "scripts/tests/test_setup_validate_exit_code.sh",
     "scripts/tests/test_skill_agents.py",
     "scripts/tests/test_skill_links.py",
